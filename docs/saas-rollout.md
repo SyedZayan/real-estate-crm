@@ -15,6 +15,10 @@ The first release uses one Next.js application, managed PostgreSQL, Supabase Aut
 
 ## Phase 2 · CRM authorization and data migration
 
+- [x] Add agency-owned properties, assigned buyers, and bookings with same-agency foreign keys. Start with one listing per bookable property or unit.
+- [x] Build property search, add and edit, removal from active inventory, buyer selection, booking, and booking cancellation in the agency portal.
+- [x] Keep booking history after cancellation or property removal. Enforce one active booking per property and prevent removing a property with an active booking.
+- [x] Verify that a salesperson assigned one of ten buyers can read only that buyer in PostgreSQL. Reassignment is available at the database layer. The agent management and lead assignment screens are pending.
 - [ ] Inventory legacy records and reconcile agency owners and lead assignments with verified user identities. Establish a migration plan for each source before importing.
 - [ ] Add agency ownership and same-agency foreign keys throughout leads, notes, inventory, and bookings.
 - [ ] Replace demo policies and the legacy booking RPC. Derive the actor from the verified session and preserve the database booking transaction and unique confirmed booking constraint.
@@ -23,6 +27,8 @@ The first release uses one Next.js application, managed PostgreSQL, Supabase Aut
 
 ## Phase 3 · Documents and dashboards
 
+- [x] Add private property photos and videos with agency permissions and short-lived viewing links. The first release uses direct uploads up to 25 MB per file.
+- [ ] Add resumable video uploads, media organization, and retention and cleanup rules.
 - [ ] Add private uploads and authorize downloads against the current lead assignment and agency membership. Record document and role changes for audit.
 - [ ] Add company-wide dashboards for admins and assigned-work dashboards for sales representatives.
 
@@ -35,4 +41,18 @@ The first release uses one Next.js application, managed PostgreSQL, Supabase Aut
 
 Migrations `004_agency_workspaces.sql` and `005_agency_invitations.sql` add the agency foundation alongside the legacy CRM. Use `/agencies` for the new onboarding flow. Configure Supabase Auth to require email confirmation and send confirmation mail before enabling agency signup. After confirming the email, the user returns to `/agencies` and signs in with the invited account. The existing CRM screens still use their legacy account and data paths. Deploy the full SaaS flow only after legacy access has been removed and the tenant policies have been verified in staging.
 
-The migration chain and both SQL suites under `supabase/tests` passed on disposable PostgreSQL 18 with a minimal Supabase Auth schema and test roles. The production build and signed-out workspace routes passed locally. Staging still needs to verify deployed PostgREST access, confirmation email delivery, and the full invitation flow with real Supabase sessions.
+The migration chain and the SQL suites under `supabase/tests` passed on disposable PostgreSQL 18 with minimal Supabase Auth and Storage schemas and test roles. The production build and signed-out workspace routes passed locally. Staging still needs to verify deployed PostgREST access, confirmation email delivery, and the full invitation flow with real Supabase sessions.
+
+## Property and booking review
+
+The legacy property screen has an add form and a booking action. It has no edit action, its delete method only changes browser storage, and the database insert does not persist the media fields. The agency portal now has its own property, buyer, booking, and media paths through migrations `006` and `007`. Existing projects, towers, units, contacts, and bookings still need a reconciled import. Avoid mixing data from the legacy screens and the agency portal during the pilot.
+
+Property removal archives the listing and keeps booking history. Cancelling an active booking releases the property. The recorded deposit is an accounting reference. Collecting payments, correcting a confirmed deposit, and issuing refunds need a separate workflow with an audit trail.
+
+The booking tests cover duplicate bookings, stale edits, role checks, cancelled availability, and retained history. The media tests cover database object policies. Real file transfer, signed media playback, and workflows with real Supabase users still need staging verification.
+
+## Product priorities
+
+- Complete the daily agent workflow with a full lead pipeline, assignments, call and viewing notes, reminders, and search. Connect those records to listings and bookings. [Zoho real-estate CRM](https://www.zoho.com/realestate/realestate-crm/)
+- Finish the transaction with signed documents, booking history, payment records, and reports that use the same permissions as the underlying lists. [Zoho real-estate workflows](https://www.zoho.com/crm/verticals/real-estate/)
+- Use resumable uploads for longer property videos when large files and interrupted connections become part of the pilot. [Supabase resumable uploads](https://supabase.com/docs/guides/storage/uploads/resumable-uploads)

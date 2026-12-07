@@ -28,6 +28,9 @@ export default async function AgencyPortal({ params }: { params: Promise<{ slug:
         <h1 className="text-2xl font-semibold">{membership.agency.name}</h1>
         <p className="text-sm text-muted-foreground">{membership.role === 'admin' ? 'Administrator' : 'Sales representative'}</p>
       </header>
+      <Link href={`/agency/${slug}/properties`} className="inline-flex rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">
+        Properties
+      </Link>
       {membership.role === 'admin' && (
         <section className="max-w-md space-y-4 rounded-lg border bg-card p-5">
           <h2 className="font-semibold">Invite a salesperson</h2>
