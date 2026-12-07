@@ -1,41 +1,31 @@
 import { NextResponse } from 'next/server';
-import { z } from 'zod';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { agencyMemberships, getAgencySession } from '@/lib/agencies/server';
+import { agencyInput } from '@/lib/agencies/validation';
 
 const options = { headers: { 'Cache-Control': 'private, no-store' } };
-
-const agencyInput = z.object({
-  name: z.string().trim().min(2).max(100),
-  slug: z.string().min(3).max(63).regex(/^[a-z0-9]+(-[a-z0-9]+)*$/),
-}).strict();
 
 function errorResponse(error: string, status: number) {
   return NextResponse.json({ error }, { ...options, status });
 }
 
 async function workspaceSession() {
-  const supabase = await createServerSupabaseClient();
-  if (!supabase) {
+  const session = await getAgencySession();
+  if (session.status === 'unavailable') {
     return { error: errorResponse('Agency service is unavailable.', 503) };
   }
 
-  const { data, error } = await supabase.auth.getUser();
-  if (error || !data.user) {
+  if (session.status === 'signed-out') {
     return { error: errorResponse('Sign in to access agencies.', 401) };
   }
 
-  return { supabase, user: data.user };
+  return session;
 }
 
 export async function GET() {
   const session = await workspaceSession();
-  if (session.error) return session.error;
+  if ('error' in session) return session.error;
 
-  const { data, error } = await session.supabase
-    .from('agency_memberships')
-    .select('role, agency:agencies!inner(id, name, slug)')
-    .eq('user_id', session.user.id)
-    .order('agency_id');
+  const { data, error } = await agencyMemberships(session);
 
   if (error) {
     console.error('Failed to list agency memberships', { code: error.code });
@@ -52,7 +42,7 @@ export async function POST(request: Request) {
   }
 
   const session = await workspaceSession();
-  if (session.error) return session.error;
+  if ('error' in session) return session.error;
 
   const input = agencyInput.safeParse(await request.json().catch(() => null));
   if (!input.success) {

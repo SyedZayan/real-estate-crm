@@ -8,7 +8,10 @@ The first release uses one Next.js application, managed PostgreSQL, Supabase Aut
 - [x] Add atomic agency provisioning for a verified Supabase user. The new membership is an administrator of that agency.
 - [x] Add `GET /api/agencies` for active memberships and `POST /api/agencies` for provisioning. The POST body takes `name` and `slug`.
 - [x] Add PostgreSQL checks for membership isolation, revoked access, duplicate slugs, and rejected provisioning by anonymous or unverified users.
-- [ ] Add agency registration, invitation acceptance, member administration, and a portal that resolves an agency slug against the signed-in user's active membership.
+- [x] Add agency account signup and sign-in, agency registration, and workspace selection at `/agencies`.
+- [x] Add a membership-gated portal at `/agency/[slug]`. An unavailable agency and an agency outside the caller's membership both return 404 to a signed-in user.
+- [x] Let an agency admin issue a seven-day, single-use code for a sales representative. Redemption requires a verified Supabase identity with the invited email. Only the code digest is stored.
+- [ ] Add member management, invitation cancellation, and audit history. Codes are shared manually until transactional email delivery is configured.
 
 ## Phase 2 · CRM authorization and data migration
 
@@ -30,6 +33,6 @@ The first release uses one Next.js application, managed PostgreSQL, Supabase Aut
 
 ## Deployment status
 
-Migration `004_agency_workspaces.sql` adds the agency foundation alongside the legacy CRM. The existing sign-up and account routes do not use the new API yet. Deploy the full SaaS flow only after legacy access has been removed and the tenant policies have been verified in staging.
+Migrations `004_agency_workspaces.sql` and `005_agency_invitations.sql` add the agency foundation alongside the legacy CRM. Use `/agencies` for the new onboarding flow. Configure Supabase Auth to require email confirmation and send confirmation mail before enabling agency signup. After confirming the email, the user returns to `/agencies` and signs in with the invited account. The existing CRM screens still use their legacy account and data paths. Deploy the full SaaS flow only after legacy access has been removed and the tenant policies have been verified in staging.
 
-The migration chain and `supabase/tests/agency_workspaces.sql` passed on disposable PostgreSQL 18 with a minimal Supabase Auth schema and test roles. Staging still needs to verify deployed PostgREST access, session behavior, and the role policies under real sign-in.
+The migration chain and both SQL suites under `supabase/tests` passed on disposable PostgreSQL 18 with a minimal Supabase Auth schema and test roles. The production build and signed-out workspace routes passed locally. Staging still needs to verify deployed PostgREST access, confirmation email delivery, and the full invitation flow with real Supabase sessions.
