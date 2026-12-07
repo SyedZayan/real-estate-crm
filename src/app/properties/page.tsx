@@ -8,7 +8,7 @@ import { DashboardShell } from '@/components/layout/DashboardShell';
 import { BookingModal } from '@/components/bookings/BookingModal';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Card, CardContent } from '@/components/ui/card';
+import { PropertyUnitCard } from '@/components/properties/PropertyUnitCard';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
@@ -27,8 +27,6 @@ import {
 } from '@/components/ui/select';
 import { toast } from 'sonner';
 import {
-  CheckCircle,
-  XCircle,
   Zap,
   Filter,
   BookmarkCheck,
@@ -368,97 +366,16 @@ function PropertiesContent() {
               No property units found matching current filter parameters.
             </div>
           ) : (
-            units.map((unit) => {
-              const isBooked = unit.status === 'Booked';
-
-              return (
-                <Card
-                  key={unit.id}
-                  className={`relative overflow-hidden transition-all duration-150 bg-card border ${
-                    isBooked
-                      ? 'border-border/60 bg-muted/20 opacity-80'
-                      : 'border-border hover:border-primary/50 hover:shadow-2xs'
-                  }`}
-                >
-                  <CardContent className="p-4 space-y-3">
-                    {/* Unit Header */}
-                    <div className="flex items-start justify-between">
-                      <div>
-                        <div className="flex items-center gap-1.5">
-                          <h4 className="font-bold text-sm text-foreground">
-                            {unit.unit_number}
-                          </h4>
-                          <span className="text-[11px] text-muted-foreground">
-                            • Flr {unit.floor}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-muted-foreground truncate max-w-[170px]">
-                          {unit.building?.name || 'Main Tower'}
-                        </p>
-                      </div>
-
-                      <Badge
-                        variant={isBooked ? 'secondary' : 'outline'}
-                        className={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 ${
-                          isBooked
-                            ? 'bg-muted text-muted-foreground'
-                            : 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                        }`}
-                      >
-                        {isBooked ? (
-                          <span className="flex items-center gap-1">
-                            <XCircle className="h-3 w-3" /> Booked
-                          </span>
-                        ) : (
-                          <span className="flex items-center gap-1">
-                            <CheckCircle className="h-3 w-3 text-emerald-600" /> Available
-                          </span>
-                        )}
-                      </Badge>
-                    </div>
-
-                    {/* Unit Specs */}
-                    <div className="grid grid-cols-2 gap-2 text-xs py-2 px-2.5 rounded-md bg-muted/40 border border-border/50">
-                      <div>
-                        <span className="text-muted-foreground block text-[10px] uppercase font-medium">Type</span>
-                        <span className="font-semibold text-foreground">{unit.type}</span>
-                      </div>
-                      <div>
-                        <span className="text-muted-foreground block text-[10px] uppercase font-medium">Area</span>
-                        <span className="font-semibold text-foreground">{unit.area_sqft} sqft</span>
-                      </div>
-                    </div>
-
-                    {/* Price & Action */}
-                    <div className="pt-2 border-t border-border/60 flex items-center justify-between">
-                      <div>
-                        <span className="text-[9px] uppercase text-muted-foreground font-semibold block">
-                          Price
-                        </span>
-                        <span className="text-sm font-bold text-foreground">
-                          ${unit.price.toLocaleString()}
-                        </span>
-                      </div>
-
-                      {isBooked ? (
-                        <span className="text-[11px] text-muted-foreground font-medium italic">
-                          Locked
-                        </span>
-                      ) : (
-                        <Button
-                          size="sm"
-                          onClick={() => handleBookUnit(unit)}
-                          className="h-7 px-2.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-medium shadow-2xs flex items-center gap-1"
-                        >
-                          <BookmarkCheck className="h-3 w-3" />
-                          Book
-                        </Button>
-                      )}
-                    </div>
-                  </CardContent>
-                </Card>
-              );
-            })
+            units.map((unit) => (
+              <PropertyUnitCard key={unit.id} name={unit.unit_number} location={unit.building?.name || 'Main Tower'}
+                floor={unit.floor} type={unit.type} area={unit.area_sqft} price={'$' + unit.price.toLocaleString()} booked={unit.status === 'Booked'}
+                action={unit.status === 'Booked' ? <span className="text-[11px] font-medium italic text-muted-foreground">Locked</span> : (
+                  <Button size="sm" onClick={() => handleBookUnit(unit)}
+                    className="flex h-7 items-center gap-1 bg-emerald-600 px-2.5 text-xs font-medium text-white shadow-2xs hover:bg-emerald-700">
+                    <BookmarkCheck className="size-3" /> Book
+                  </Button>
+                )} />
+            ))
           )}
         </div>
       </div>

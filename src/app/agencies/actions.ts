@@ -1,13 +1,22 @@
 'use server';
 
 import { redirect } from 'next/navigation';
+import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { getAgencySession } from '@/lib/agencies/server';
-import { agencyEntry, type AgencyEntry } from '@/lib/agencies/onboarding';
+import { agencyEntry, normalizeAgencyCode, type AgencyEntry } from '@/lib/agencies/onboarding';
 import { agencyInput, agencySlug } from '@/lib/agencies/validation';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 
-export type FormResult = { error?: string; message?: string; code?: string };
+export type FormResult = { error?: string; message?: string; next?: string };
+
+const codeInput = z.string().max(32).transform(normalizeAgencyCode).pipe(z.string().regex(/^[0-9A-F]{16}$/));
+
+function suggestSlug(name: string) {
+  const base = name.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '')
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 54).replace(/-+$/g, '');
+  return base.length >= 3 ? base : 'agency-' + crypto.randomUUID().slice(0, 8);
+}
 
 export async function authenticateAgencyAccount(entry: AgencyEntry, _: FormResult, form: FormData): Promise<FormResult> {
   const mode = agencyEntry(entry);
@@ -19,27 +28,57 @@ export async function authenticateAgencyAccount(entry: AgencyEntry, _: FormResul
   if (!input.success) return { error: registering ? 'Enter a valid email and a password of at least 12 characters.' : 'Enter your email and password.' };
 
   const supabase = await createServerSupabaseClient();
-  if (!supabase) return { error: 'Agency sign-in is temporarily unavailable.' };
+  if (!supabase) return { error: 'Sign-in is temporarily unavailable.' };
 
   if (registering) {
+    const name = z.string().trim().min(2).max(120).safeParse(form.get('full_name'));
+    const phone = z.string().trim().max(40).safeParse(form.get('phone'));
+    if (!name.success || !phone.success) return { error: 'Check your name and phone number.' };
+    const profile = { full_name: name.data, phone: phone.data };
+    let metadata;
     if (mode === 'join') {
-      const code = z.string().trim().pipe(z.uuid()).safeParse(form.get('code'));
-      if (!code.success) return { error: 'Enter the invitation code from your agency.' };
-      const invitation = await supabase.rpc('agency_invitation_matches', { p_token: code.data, p_email: input.data.email });
-      if (invitation.error) {
-        console.error('Agency invitation check failed', { code: invitation.error.code });
-        return { error: 'Could not check the invitation. Try again.' };
-      }
-      if (invitation.data !== true) return { error: 'This code does not match your email or is no longer valid.' };
+      const code = codeInput.safeParse(form.get('code'));
+      if (!code.success) return { error: 'Enter the agency code from your administrator.' };
+      const match = await supabase.rpc('agency_code_is_valid', { p_code: code.data });
+      if (match.error) return { error: 'Could not check the agency code. Try again.' };
+      if (match.data !== true) return { error: 'Agency code not found. Check it with your administrator.' };
+      metadata = { ...profile, agency_join_code: code.data };
+    } else {
+      const agency = z.string().trim().min(2).max(100).safeParse(form.get('agency_name'));
+      if (!agency.success) return { error: 'Enter your agency name.' };
+      metadata = { ...profile, agency_owner_name: agency.data };
     }
-    const { error } = await supabase.auth.signUp(input.data);
-    if (error) return { error: 'Could not create the account. Try again later or sign in if you already have an account.' };
-    return { message: 'Check your email to confirm your account, then sign in here.' };
+    const { error } = await supabase.auth.signUp({ ...input.data, options: { data: metadata } });
+    if (error) return { error: 'Could not create the account. Try again or sign in if you already have an account.' };
+    return { message: 'Check your email to verify your account, then sign in.' };
   }
 
-  const { error } = await supabase.auth.signInWithPassword(input.data);
-  if (error) return { error: 'Could not sign in. Check your credentials and confirm your email.' };
-  redirect(mode === 'signin' ? '/agencies' : `/agencies?mode=${mode}`);
+  const { data, error } = await supabase.auth.signInWithPassword(input.data);
+  if (error || !data.user) return { error: 'Could not sign in. Check your credentials and verify your email.' };
+
+  const agency = z.string().trim().min(2).max(100).safeParse(data.user.user_metadata?.agency_owner_name);
+  if (agency.success) {
+    const slug = suggestSlug(agency.data);
+    let registration = await supabase.rpc('complete_agency_owner_registration', { p_slug: slug });
+    if (registration.error?.code === '23505') {
+      registration = await supabase.rpc('complete_agency_owner_registration', { p_slug: slug + '-' + crypto.randomUUID().slice(0, 8) });
+    }
+    const registered = agencySlug.safeParse(registration.data);
+    if (registration.error || !registered.success) {
+      console.error('Owner registration failed', { code: registration.error?.code });
+      return { next: '/agencies?mode=register' };
+    }
+    await supabase.auth.updateUser({ data: { agency_owner_name: null } });
+    return { next: '/agency/' + registered.data + '?welcome=1' };
+  }
+
+  const code = codeInput.safeParse(data.user.user_metadata?.agency_join_code);
+  if (code.success) {
+    const request = await supabase.rpc('request_agency_access', { p_code: code.data });
+    if (request.error) return { next: '/agencies?mode=join' };
+    await supabase.auth.updateUser({ data: { agency_join_code: null } });
+  }
+  return { next: '/agencies' };
 }
 
 export async function signOutAgencyAccount(): Promise<FormResult> {
@@ -56,9 +95,7 @@ export async function createAgency(_: FormResult, form: FormData): Promise<FormR
 
   const name = z.string().trim().min(2).max(100).safeParse(form.get('name'));
   if (!name.success) return { error: 'Enter your agency name.' };
-  const base = name.data.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '')
-    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 54).replace(/-+$/g, '');
-  let slug = base.length >= 3 ? base : 'agency-' + crypto.randomUUID().slice(0, 8);
+  let slug = suggestSlug(name.data);
   const input = agencyInput.safeParse({ name: name.data, slug });
   if (!input.success) return { error: 'Enter a valid agency name.' };
 
@@ -77,40 +114,16 @@ export async function createAgency(_: FormResult, form: FormData): Promise<FormR
   redirect(`/agency/${slug}`);
 }
 
-export async function inviteSalesRep(agencyId: string, _: FormResult, form: FormData): Promise<FormResult> {
+export async function requestAgencyAccess(_: FormResult, form: FormData): Promise<FormResult> {
   const session = await getAgencySession();
-  if (session.status !== 'signed-in') return { error: 'Sign in to invite a salesperson.' };
-
-  const email = z.string().trim().max(254).pipe(z.email()).safeParse(form.get('email'));
-  if (!email.success) return { error: 'Enter a valid email address.' };
-
-  const { data, error } = await session.supabase.rpc('invite_agency_sales_rep', { p_agency_id: agencyId, p_email: email.data });
-  if (error) {
-    if (error.code === '42501') return { error: 'An agency administrator must create the invitation.' };
-    console.error('Agency invitation failed', { code: error.code });
-    return { error: 'Could not create the invitation.' };
-  }
-
-  const code = z.uuid().safeParse(data);
-  if (!code.success) return { error: 'Could not read the invitation code.' };
-  return { code: code.data };
-}
-
-export async function acceptAgencyInvitation(_: FormResult, form: FormData): Promise<FormResult> {
-  const session = await getAgencySession();
-  if (session.status !== 'signed-in') return { error: 'Sign in with the email address on the invitation.' };
-
-  const code = z.string().trim().pipe(z.uuid()).safeParse(form.get('code'));
-  if (!code.success) return { error: 'Enter a valid invitation code.' };
-
-  const { data, error } = await session.supabase.rpc('accept_agency_invitation', { p_token: code.data });
-  if (error) {
-    if (error.code === '42501') return { error: 'This invitation is unavailable. Check your verified email or ask your administrator for a new code.' };
-    console.error('Agency invitation acceptance failed', { code: error.code });
-    return { error: 'Could not accept the invitation.' };
-  }
-
-  const slug = agencySlug.safeParse(data);
-  if (!slug.success) return { error: 'Could not open the agency. Return to your agency list.' };
-  redirect(`/agency/${slug.data}`);
+  if (session.status !== 'signed-in') return { error: 'Sign in to request access.' };
+  const code = codeInput.safeParse(form.get('code'));
+  if (!code.success) return { error: 'Enter the agency code from your administrator.' };
+  const { data, error } = await session.supabase.rpc('request_agency_access', { p_code: code.data });
+  if (error?.code === '22023') return { error: 'Agency code not found.' };
+  if (error?.code === '42501') return { error: 'Verify your email before requesting access.' };
+  if (error) return { error: 'Could not send the request. Try again.' };
+  if (data === 'existing') return { message: 'Your account is already linked to this agency. Contact the administrator about access.' };
+  revalidatePath('/agencies');
+  redirect('/agencies');
 }

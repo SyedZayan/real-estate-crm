@@ -1,7 +1,8 @@
 import { notFound } from 'next/navigation';
 import { z } from 'zod';
-import { InviteSalesRepForm } from '@/app/agencies/forms';
+import { AgencyCode } from '@/components/layout/AgencyCode';
 import { agencyWorkspace } from '@/lib/agencies/server';
+import { JoinRequestForm } from './JoinRequestForm';
 import { TeamAccessForm } from './TeamAccessForm';
 
 const roster = z.array(z.object({
@@ -10,23 +11,41 @@ const roster = z.array(z.object({
   role: z.enum(['admin', 'sales_rep']),
   status: z.enum(['active', 'revoked']),
 }));
+const joinRequests = z.array(z.object({ id: z.uuid(), email: z.string() }));
 
 export default async function AgencyTeamPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   const { supabase, agencyId, isAdmin } = await agencyWorkspace(slug);
   if (!isAdmin) notFound();
-  const { data, error } = await supabase.rpc('agency_team_members', { p_agency: agencyId });
-  const members = roster.safeParse(data);
+  const [team, joinCode, pending] = await Promise.all([
+    supabase.rpc('agency_team_members', { p_agency: agencyId }),
+    supabase.rpc('agency_join_code', { p_agency: agencyId }),
+    supabase.rpc('agency_pending_requests', { p_agency: agencyId }),
+  ]);
+  const members = roster.safeParse(team.data);
+  const requests = joinRequests.safeParse(pending.data);
 
-  return <main className="mx-auto w-full max-w-4xl space-y-6 px-5 py-8 lg:px-8">
+  return <div className="space-y-6">
     <h1 className="text-2xl font-semibold">Team</h1>
-    <section className="max-w-md space-y-3 rounded-lg border bg-card p-4">
-      <h2 className="font-semibold">Invite a salesperson</h2>
-      <InviteSalesRepForm agencyId={agencyId} />
+    <section className="space-y-3 rounded-lg border bg-card p-4">
+      <h2 className="font-semibold">Agency code</h2>
+      <p className="text-sm text-muted-foreground">Share this code with staff. Their requests will appear below after they verify their email and sign in.</p>
+      {typeof joinCode.data === 'string' && !joinCode.error ? <AgencyCode code={joinCode.data} /> : <p role="alert">Could not load the agency code.</p>}
+    </section>
+    <section className="space-y-3">
+      <h2 className="font-semibold">Join requests</h2>
+      {pending.error || !requests.success ? <p role="alert">Could not load join requests.</p> : requests.data.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No pending requests.</p>
+      ) : <ul className="divide-y rounded-lg border bg-card">
+        {requests.data.map((request) => <li key={request.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <span className="break-all text-sm font-medium">{request.email}</span>
+          <JoinRequestForm slug={slug} requestId={request.id} />
+        </li>)}
+      </ul>}
     </section>
     <section className="space-y-3">
       <h2 className="font-semibold">Team members</h2>
-      {error || !members.success ? <p role="alert">Could not load your team. Refresh to try again.</p> : (
+      {team.error || !members.success ? <p role="alert">Could not load your team. Refresh to try again.</p> : (
         <ul className="divide-y rounded-lg border bg-card">
           {members.data.map((member) => (
             <li key={member.user_id} className="space-y-2 p-4">
@@ -45,5 +64,5 @@ export default async function AgencyTeamPage({ params }: { params: Promise<{ slu
         </ul>
       )}
     </section>
-  </main>;
+  </div>;
 }

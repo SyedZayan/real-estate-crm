@@ -48,7 +48,7 @@ export default async function LeadPage({ params, searchParams }: {
   const notesLink = (n: number) => path + '/' + leadId + '?notes=' + n;
 
   return (
-    <main className="mx-auto w-full max-w-3xl space-y-6 px-5 py-10">
+    <div className="space-y-6">
       <Link href={path} className="text-sm text-primary hover:underline">Back to leads</Link>
       <header className="space-y-1">
         <h1 className="text-2xl font-semibold">{lead.name}</h1>
@@ -86,6 +86,6 @@ export default async function LeadPage({ params, searchParams }: {
           {(notes.data?.length ?? 0) > 25 && <Link href={notesLink(page + 1)}>Older notes</Link>}
         </nav>}
       </section>
-    </main>
+    </div>
   );
 }

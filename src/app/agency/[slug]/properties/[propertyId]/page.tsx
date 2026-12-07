@@ -8,7 +8,7 @@ import { PropertyMediaUpload } from '../PropertyMedia';
 
 export default async function PropertyPage({ params, searchParams }: {
   params: Promise<{ slug: string; propertyId: string }>;
-  searchParams: Promise<{ buyer?: string }>;
+  searchParams: Promise<{ buyer?: string; buyerId?: string }>;
 }) {
   const { slug, propertyId } = await params;
   if (!z.uuid().safeParse(propertyId).success) notFound();
@@ -28,20 +28,27 @@ export default async function PropertyPage({ params, searchParams }: {
     storage.list(folder, { limit: 60, sortBy: { column: 'created_at', order: 'desc' } }),
   ]);
   const booked = status.has(propertyId);
-  const buyerQuery = (await searchParams).buyer;
+  const query = await searchParams;
+  const buyerQuery = query.buyer;
+  const preferredId = z.uuid().safeParse(query.buyerId).data;
   const buyerSearch = typeof buyerQuery === 'string' ? buyerQuery.trim().slice(0, 120) : '';
   const buyerList = supabase.from('agency_leads').select('id, name, phone').eq('agency_id', agencyId).order('name').limit(50);
   if (buyerSearch) buyerList.ilike('name', '%' + buyerSearch.replace(/[\\%_]/g, '\\$&') + '%');
 
-  const [gallery, buyers, booking] = await Promise.all([
+  const [gallery, buyers, booking, preferred] = await Promise.all([
     files.data?.length ? storage.createSignedUrls(files.data.map(({ name }) => folder + '/' + name), 300) : null,
     !booked ? buyerList.returns<{ id: string; name: string; phone: string }[]>() : null,
     booked ? supabase.from('agency_bookings').select('id, deposit, currency')
       .eq('agency_id', agencyId).eq('property_id', propertyId).is('cancelled_at', null).maybeSingle<{ id: string; deposit: number; currency: string }>() : null,
+    !booked && preferredId ? supabase.from('agency_leads').select('id, name, phone').eq('agency_id', agencyId)
+      .eq('id', preferredId).maybeSingle<{ id: string; name: string; phone: string }>() : null,
   ]);
+  const selected = preferred?.data;
+  const visibleBuyers = buyers?.data ?? [];
+  const bookingBuyers = selected && !visibleBuyers.some((buyer) => buyer.id === selected.id) ? [selected, ...visibleBuyers] : visibleBuyers;
 
   return (
-    <main className="mx-auto w-full max-w-4xl space-y-6 px-5 py-10">
+    <div className="space-y-6">
       <Link className="text-sm text-primary hover:underline" href={path}>Back to properties</Link>
       <header className="space-y-1">
         <h1 className="text-2xl font-semibold">{property.name}</h1>
@@ -57,13 +64,14 @@ export default async function PropertyPage({ params, searchParams }: {
         {isAdmin && booking?.data && <BookingCancellation slug={slug} propertyId={propertyId} bookingId={booking.data.id} />}
         {!booked && buyers?.data && <>
           <form action={path + '/' + propertyId} className="flex flex-wrap items-end gap-2">
+            {selected && <input type="hidden" name="buyerId" value={selected.id} />}
             <label className="grid gap-1 text-sm">Find a buyer
               <input type="search" name="buyer" defaultValue={buyerSearch} maxLength={120} className="rounded-md border px-3 py-2" />
             </label>
             <button type="submit" className="rounded-md border px-3 py-2 text-sm">Search</button>
           </form>
           {buyerSearch && buyers.data.length === 0 && <p className="text-sm text-muted-foreground">No buyers match your search.</p>}
-          <BuyerAndBookingForms slug={slug} property={property} buyers={buyers.data} />
+          <BuyerAndBookingForms key={selected?.id} slug={slug} property={property} buyers={bookingBuyers} preferredBuyerId={selected?.id} />
         </>}
       </section>
       <section className="space-y-4 rounded-lg border bg-card p-4">
@@ -95,6 +103,6 @@ export default async function PropertyPage({ params, searchParams }: {
           <PropertyRemoval slug={slug} propertyId={propertyId} />
         </details>}
       </>}
-    </main>
+    </div>
   );
 }

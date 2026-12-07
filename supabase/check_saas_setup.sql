@@ -6,7 +6,9 @@ WITH expected (migration, relation_name) AS (
            ('006', 'public.agency_leads'),
            ('006', 'public.agency_bookings'),
            ('008', 'public.agency_lead_notes'),
-           ('008', 'public.agency_lead_pipeline')
+           ('008', 'public.agency_lead_pipeline'),
+           ('011', 'public.agency_join_codes'),
+           ('011', 'public.agency_join_requests')
 )
 SELECT migration, relation_name AS item,
        CASE WHEN to_regclass(relation_name) IS NULL THEN 'Missing' ELSE 'Present' END AS status
@@ -19,6 +21,9 @@ UNION ALL
 SELECT '009', 'salesperson access control',
        CASE WHEN to_regprocedure('public.set_agency_sales_access(uuid,uuid,boolean)') IS NULL
             THEN 'Missing' ELSE 'Present' END
+UNION ALL
+SELECT '010', 'agency overview',
+       CASE WHEN to_regprocedure('public.agency_overview(uuid,date)') IS NULL THEN 'Missing' ELSE 'Present' END
 UNION ALL
 SELECT 'Legacy', 'anonymous CRM policies',
        CASE WHEN EXISTS (

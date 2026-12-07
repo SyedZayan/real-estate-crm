@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Lead, LeadStage, LEAD_STAGES } from '@/lib/types/crm';
+import { LeadStage, LEAD_STAGES } from '@/lib/types/crm';
+import type { PipelineLead } from './PipelineLead';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -9,19 +10,21 @@ import { Phone, Mail, DollarSign, User, ArrowRight, CheckCircle2, GripVertical }
 import Link from 'next/link';
 import { toast } from 'sonner';
 
-interface LeadKanbanProps {
-  leads: Lead[];
+interface LeadKanbanProps<T extends PipelineLead> {
+  leads: T[];
   onStageChange: (leadId: string, newStage: LeadStage) => void;
-  onBookLead: (lead: Lead) => void;
+  onBookLead: (lead: T) => void;
+  leadPath?: string;
+  bookedViaBooking?: boolean;
 }
 
-export function LeadKanban({ leads, onStageChange, onBookLead }: LeadKanbanProps) {
+export function LeadKanban<T extends PipelineLead>({ leads, onStageChange, onBookLead, leadPath = '/leads', bookedViaBooking }: LeadKanbanProps<T>) {
   const [draggedLeadId, setDraggedLeadId] = useState<string | null>(null);
   const [dragOverStage, setDragOverStage] = useState<LeadStage | null>(null);
 
   const getLeadsByStage = (stage: LeadStage) => leads.filter((l) => l.stage === stage);
 
-  const handleDragStart = (e: React.DragEvent, lead: Lead) => {
+  const handleDragStart = (e: React.DragEvent, lead: T) => {
     e.dataTransfer.setData('text/plain', lead.id);
     e.dataTransfer.effectAllowed = 'move';
     setDraggedLeadId(lead.id);
@@ -56,9 +59,14 @@ export function LeadKanban({ leads, onStageChange, onBookLead }: LeadKanbanProps
     if (!leadId) return;
 
     const lead = leads.find((l) => l.id === leadId);
+    if (bookedViaBooking && (targetStage === 'Booked' || lead?.stage === 'Booked')) {
+      setDraggedLeadId(null);
+      toast.info('Use a booking to change this lead’s booked status.');
+      return;
+    }
     if (lead && lead.stage !== targetStage) {
       onStageChange(leadId, targetStage);
-      toast.success(`Moved ${lead.first_name} ${lead.last_name} to "${targetStage}"`, {
+      if (!bookedViaBooking) toast.success(`Moved ${lead.first_name} ${lead.last_name} to "${targetStage}"`, {
         duration: 3000,
       });
     }
@@ -145,7 +153,7 @@ export function LeadKanban({ leads, onStageChange, onBookLead }: LeadKanbanProps
                           <div className="flex items-center gap-1.5 min-w-0">
                             <GripVertical className="h-3.5 w-3.5 text-muted-foreground/60 shrink-0 group-hover:text-muted-foreground transition-colors" />
                             <Link
-                              href={`/leads/${lead.id}`}
+                              href={`${leadPath}/${lead.id}`}
                               className="font-semibold text-sm text-foreground hover:text-primary transition truncate"
                             >
                               {lead.first_name} {lead.last_name}
@@ -176,8 +184,8 @@ export function LeadKanban({ leads, onStageChange, onBookLead }: LeadKanbanProps
                           <div className="flex items-center gap-1.5 text-foreground font-medium pt-1">
                             <DollarSign className="h-3 w-3 shrink-0 text-emerald-600" />
                             <span>
-                              ${(lead.budget_min / 1000).toFixed(0)}k - $
-                              {(lead.budget_max / 1000).toFixed(0)}k
+                              {lead.budget_min !== undefined && lead.budget_max !== undefined
+                                ? `$${(lead.budget_min / 1000).toFixed(0)}k - $${(lead.budget_max / 1000).toFixed(0)}k` : '—'}
                             </span>
                           </div>
                         </div>
@@ -191,13 +199,13 @@ export function LeadKanban({ leads, onStageChange, onBookLead }: LeadKanbanProps
                             </span>
                           </div>
                           <span className="text-[10px] bg-muted px-1.5 py-0.5 rounded text-muted-foreground font-medium">
-                            {lead.source}
+                            {lead.source ?? '—'}
                           </span>
                         </div>
 
                         {/* Quick Action Buttons */}
                         <div className="pt-2 flex items-center justify-between gap-1.5 border-t border-border/60">
-                          <Link href={`/leads/${lead.id}`} className="text-xs text-primary hover:underline font-medium">
+                          <Link href={`${leadPath}/${lead.id}`} className="text-xs text-primary hover:underline font-medium">
                             Notes
                           </Link>
 

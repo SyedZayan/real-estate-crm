@@ -1,7 +1,8 @@
 'use client';
 
 import React from 'react';
-import { Lead, LeadStage, LEAD_STAGES } from '@/lib/types/crm';
+import { LeadStage, LEAD_STAGES } from '@/lib/types/crm';
+import type { PipelineLead } from './PipelineLead';
 import {
   Table,
   TableBody,
@@ -22,13 +23,15 @@ import {
 import Link from 'next/link';
 import { CheckCircle2, ChevronRight, User } from 'lucide-react';
 
-interface LeadTableProps {
-  leads: Lead[];
+interface LeadTableProps<T extends PipelineLead> {
+  leads: T[];
   onStageChange: (leadId: string, newStage: LeadStage) => void;
-  onBookLead: (lead: Lead) => void;
+  onBookLead: (lead: T) => void;
+  leadPath?: string;
+  bookedViaBooking?: boolean;
 }
 
-export function LeadTable({ leads, onStageChange, onBookLead }: LeadTableProps) {
+export function LeadTable<T extends PipelineLead>({ leads, onStageChange, onBookLead, leadPath = '/leads', bookedViaBooking }: LeadTableProps<T>) {
   if (leads.length === 0) {
     return (
       <div className="rounded-lg border border-border bg-card p-12 text-center">
@@ -57,7 +60,7 @@ export function LeadTable({ leads, onStageChange, onBookLead }: LeadTableProps) 
             <TableRow key={lead.id} className="hover:bg-muted/60 transition-colors">
               <TableCell className="font-medium">
                 <Link
-                  href={`/leads/${lead.id}`}
+                  href={`${leadPath}/${lead.id}`}
                   className="font-bold text-foreground hover:text-indigo-600 dark:hover:text-indigo-400 transition flex flex-col"
                 >
                   <span>
@@ -77,12 +80,13 @@ export function LeadTable({ leads, onStageChange, onBookLead }: LeadTableProps) 
               </TableCell>
 
               <TableCell className="text-xs font-medium text-foreground">
-                ${lead.budget_min.toLocaleString()} – ${lead.budget_max.toLocaleString()}
+                {lead.budget_min !== undefined && lead.budget_max !== undefined
+                  ? `$${lead.budget_min.toLocaleString()} – $${lead.budget_max.toLocaleString()}` : '—'}
               </TableCell>
 
               <TableCell>
                 <span className="inline-flex items-center rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground font-medium">
-                  {lead.source}
+                  {lead.source ?? '—'}
                 </span>
               </TableCell>
 
@@ -105,7 +109,7 @@ export function LeadTable({ leads, onStageChange, onBookLead }: LeadTableProps) 
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        {LEAD_STAGES.map((st) => (
+                        {LEAD_STAGES.filter((st) => !bookedViaBooking || st !== 'Booked').map((st) => (
                           <SelectItem key={st} value={st} className="text-xs">
                             {st}
                           </SelectItem>
@@ -129,7 +133,7 @@ export function LeadTable({ leads, onStageChange, onBookLead }: LeadTableProps) 
                       Book Unit
                     </Button>
                   )}
-                  <Link href={`/leads/${lead.id}`}>
+                  <Link href={`${leadPath}/${lead.id}`}>
                     <Button size="sm" variant="ghost" className="h-7 w-7 p-0 text-muted-foreground">
                       <ChevronRight className="h-4 w-4" />
                     </Button>

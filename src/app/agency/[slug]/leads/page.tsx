@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { z } from 'zod';
 import { pipelineStages, type AgencyLead } from '@/lib/agencies/leads';
 import { agencyWorkspace } from '@/lib/agencies/server';
-import { NewLeadForm } from './LeadForms';
+import { AgencyLeadPipeline } from './AgencyLeadPipeline';
 
 const pageSize = 25;
 
@@ -34,15 +34,7 @@ export default async function LeadsPage({ params, searchParams }: {
   });
   const total = count ?? 0;
 
-  return (
-    <main className="mx-auto w-full max-w-4xl space-y-6 px-5 py-10">
-      <Link href={'/agency/' + slug} className="text-sm text-primary hover:underline">Agency home</Link>
-      <h1 className="text-2xl font-semibold">{isAdmin ? 'Leads' : 'My leads'}</h1>
-      <details className="max-w-md space-y-4 rounded-lg border bg-card p-4">
-        <summary className="cursor-pointer font-medium">Add a lead</summary>
-        <NewLeadForm slug={slug} />
-      </details>
-      <form action={path} className="flex flex-wrap items-end gap-3">
+  const filters = <form action={path} className="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-card p-3 shadow-2xs">
         <label className="grid gap-1 text-sm">Name
           <input type="search" name="q" defaultValue={search} maxLength={120} className="rounded-md border bg-card px-3 py-2" />
         </label>
@@ -53,20 +45,19 @@ export default async function LeadsPage({ params, searchParams }: {
           </select>
         </label>
         <button type="submit" className="rounded-md border px-3 py-2 text-sm">Search</button>
-      </form>
+      </form>;
+
+  return (
+    <div className="space-y-4">
+      <AgencyLeadPipeline slug={slug} isAdmin={isAdmin} filters={filters} leads={data.map((lead) => ({
+        id: lead.id, first_name: lead.name, last_name: '', phone: lead.phone, stage: lead.stage,
+        assigned_profile: { full_name: isAdmin ? 'Assigned' : 'Me' },
+      }))} />
       <p className="text-sm text-muted-foreground">{total === 1 ? '1 lead' : total + ' leads'}</p>
-      {data.length > 0 && <ul className="divide-y rounded-lg border bg-card">
-        {data.map((lead) => <li key={lead.id}>
-          <Link href={path + '/' + lead.id} className="flex flex-wrap items-center justify-between gap-2 p-4 hover:bg-muted focus-visible:bg-muted">
-            <div><p className="font-medium">{lead.name}</p><p className="text-sm text-muted-foreground">{lead.phone}</p></div>
-            <span className="text-sm">{lead.stage}</span>
-          </Link>
-        </li>)}
-      </ul>}
       {(page > 1 || page * pageSize < total) && <nav aria-label="Lead pages" className="flex gap-4 text-sm text-primary">
         {page > 1 && <Link href={pageLink(page - 1)}>Previous</Link>}
         {page * pageSize < total && <Link href={pageLink(page + 1)}>Next</Link>}
       </nav>}
-    </main>
+    </div>
   );
 }

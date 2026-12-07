@@ -10,6 +10,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ThemeToggle } from './ThemeToggle';
 import { toast } from 'sonner';
+import { signOutAgencyAccount } from '@/app/agencies/actions';
+import { useCrmWorkspace } from './CrmWorkspace';
 
 interface AppHeaderProps {
   title?: string;
@@ -20,16 +22,24 @@ interface AppHeaderProps {
 
 export function AppHeader({ title, subtitle, actionButton, onMenuClick }: AppHeaderProps) {
   const router = useRouter();
-  const [currentUser, setCurrentUser] = useState<Profile | null>(null);
+  const [legacyUser, setCurrentUser] = useState<Profile | null>(null);
+  const workspace = useCrmWorkspace();
+  const currentUser = workspace?.user ?? legacyUser;
 
   useEffect(() => {
+    if (workspace) return;
     void Promise.resolve().then(() => setCurrentUser(crmService.getCurrentUser()));
     const handleUserChange = () => setCurrentUser(crmService.getCurrentUser());
     window.addEventListener('crm-user-changed', handleUserChange);
     return () => window.removeEventListener('crm-user-changed', handleUserChange);
-  }, []);
+  }, [workspace]);
 
   const handleLogout = async () => {
+    if (workspace) {
+      const result = await signOutAgencyAccount();
+      if (result.error) toast.error(result.error);
+      return;
+    }
     await crmService.logout();
     toast.info('Signed out of workspace.');
     router.replace('/login');
@@ -71,7 +81,11 @@ export function AppHeader({ title, subtitle, actionButton, onMenuClick }: AppHea
       {/* Right: Search, Role, Actions — wraps below title on mobile */}
       <div className="flex items-center gap-2 sm:gap-3 shrink-0 flex-wrap sm:flex-nowrap sm:justify-end">
         {/* Global Search */}
-        <div className="relative hidden lg:block w-80">
+        {workspace ? <form className="relative hidden w-80 lg:block" action={`/agency/${workspace.slug}/leads`}>
+          <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input type="search" name="q" aria-label="Search agency leads" placeholder="Search leads…"
+            className="h-10 rounded-full border-transparent bg-muted/60 pl-9 pr-3 text-sm focus-visible:ring-1" />
+        </form> : <div className="relative hidden lg:block w-80">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
           <Input
             placeholder="Search leads, units, records..."
@@ -80,14 +94,14 @@ export function AppHeader({ title, subtitle, actionButton, onMenuClick }: AppHea
           <kbd className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-5 select-none items-center gap-1 rounded-full border border-border bg-background px-2 font-mono text-[10px] font-medium text-muted-foreground flex">
             ⌘K
           </kbd>
-        </div>
+        </div>}
 
         {/* Active Role & Profile Indicator */}
         {currentUser && (
           <Link
-            href="/profile"
+            href={workspace ? '/agencies?choose=1' : '/profile'}
             className="flex items-center gap-1.5 hover:opacity-85 transition cursor-pointer min-w-0"
-            title="Manage Profile & Settings"
+            title={workspace ? 'Switch agency' : 'Manage Profile & Settings'}
           >
             {currentUser.avatar_url && (
               <img

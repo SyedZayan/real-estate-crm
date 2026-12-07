@@ -47,10 +47,18 @@ export async function agencyWorkspace(slug: string) {
 
   const membership = data?.[0];
   if (!membership) notFound();
+  const email = session.user.email ?? '';
+  const fullName = session.user.user_metadata.full_name;
   return {
     supabase: session.supabase,
     agencyId: membership.agency.id,
     agencyName: membership.agency.name,
     isAdmin: membership.role === 'admin',
+    user: {
+      id: session.user.id,
+      email,
+      full_name: typeof fullName === 'string' && fullName.trim() ? fullName.trim() : email.split('@')[0] || 'there',
+      role: membership.role,
+    },
   };
 }

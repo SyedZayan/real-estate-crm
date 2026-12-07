@@ -31,6 +31,8 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { toast } from 'sonner';
+import { signOutAgencyAccount } from '@/app/agencies/actions';
+import { useCrmWorkspace } from './CrmWorkspace';
 
 interface AppSidebarProps {
   open?: boolean;
@@ -40,9 +42,14 @@ interface AppSidebarProps {
 export function AppSidebar({ open = false, onClose }: AppSidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const [currentUser, setCurrentUser] = useState<Profile | null>(null);
+  const [legacyUser, setCurrentUser] = useState<Profile | null>(null);
+  const workspace = useCrmWorkspace();
+  const currentUser = workspace?.user ?? legacyUser;
+  const agencyPath = workspace ? `/agency/${workspace.slug}` : '';
+  const accountPath = workspace ? '/agencies?choose=1' : '/profile';
 
   useEffect(() => {
+    if (workspace) return;
     void Promise.resolve().then(() => {
       setCurrentUser(crmService.getCurrentUser());
     });
@@ -52,9 +59,14 @@ export function AppSidebar({ open = false, onClose }: AppSidebarProps) {
     };
     window.addEventListener('crm-user-changed', handleUserChange);
     return () => window.removeEventListener('crm-user-changed', handleUserChange);
-  }, []);
+  }, [workspace]);
 
   const handleLogout = async () => {
+    if (workspace) {
+      const result = await signOutAgencyAccount();
+      if (result.error) toast.error(result.error);
+      return;
+    }
     await crmService.logout();
     toast.info('Signed out of workspace.');
     router.replace('/login');
@@ -70,11 +82,12 @@ export function AppSidebar({ open = false, onClose }: AppSidebarProps) {
   };
 
   const navItems = [
-    { href: '/', label: 'Overview', icon: LayoutDashboard },
-    { href: '/leads', label: 'Leads & Pipeline', icon: Users, badge: '7 Stages' },
-    { href: '/properties', label: 'Inventory & Units', icon: Building2 },
-    { href: '/bookings', label: 'Bookings Log', icon: CheckCircle2 },
-    { href: '/profile', label: 'Profile & Settings', icon: User },
+    { href: agencyPath || '/', label: 'Overview', icon: LayoutDashboard },
+    { href: `${agencyPath}/leads`, label: workspace?.user.role === 'sales_rep' ? 'My Leads & Pipeline' : 'Leads & Pipeline', icon: Users, badge: '7 Stages' },
+    { href: `${agencyPath}/properties`, label: 'Inventory & Units', icon: Building2 },
+    { href: `${agencyPath}/bookings`, label: 'Bookings Log', icon: CheckCircle2 },
+    ...(!workspace ? [{ href: '/profile', label: 'Profile & Settings', icon: User }]
+      : workspace.user.role === 'admin' ? [{ href: `${agencyPath}/team`, label: 'Team', icon: UserCheck }] : []),
   ];
 
   return (
@@ -111,7 +124,7 @@ export function AppSidebar({ open = false, onClose }: AppSidebarProps) {
           <nav className="space-y-2">
             {navItems.map((item) => {
               const Icon = item.icon;
-              const isActive = pathname === item.href || (item.href !== '/' && pathname.startsWith(item.href));
+              const isActive = pathname === item.href || (item.href !== (agencyPath || '/') && pathname.startsWith(item.href + '/'));
               return (
                 <Link
                   key={item.href}
@@ -141,7 +154,7 @@ export function AppSidebar({ open = false, onClose }: AppSidebarProps) {
         </div>
 
         {/* Workspace Quick Actions */}
-        <div>
+        {!workspace && <div>
           <div className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
             Workspace Tools
           </div>
@@ -157,7 +170,7 @@ export function AppSidebar({ open = false, onClose }: AppSidebarProps) {
               </div>
             </button>
           </div>
-        </div>
+        </div>}
 
         <Separator />
 
@@ -166,15 +179,15 @@ export function AppSidebar({ open = false, onClose }: AppSidebarProps) {
           <div className="flex items-center justify-between">
             <span className="font-semibold text-foreground flex items-center gap-1.5 text-[11px]">
               <FolderSync className="h-3.5 w-3.5 text-primary" />
-              Inventory Sync
+              {workspace ? workspace.name : 'Inventory Sync'}
             </span>
             <Badge variant="outline" className="rounded-full text-[9px] bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30">
-              Live & Secure
+              {workspace ? (workspace.user.role === 'admin' ? 'Admin' : 'Sales') : 'Live & Secure'}
             </Badge>
           </div>
-          <p className="text-[11px] text-muted-foreground leading-relaxed">
+          {!workspace && <p className="text-[11px] text-muted-foreground leading-relaxed">
             Real-time multi-unit lock & lead management active.
-          </p>
+          </p>}
         </div>
       </div>
 
@@ -184,9 +197,9 @@ export function AppSidebar({ open = false, onClose }: AppSidebarProps) {
           <div className="flex items-center justify-between p-2 rounded-3xl border border-border/70 bg-card hover:border-foreground/20 transition-colors">
             {/* Direct Link to Profile */}
             <Link
-              href="/profile"
+              href={accountPath}
               className="flex items-center gap-2.5 min-w-0 flex-1 p-1 rounded-2xl hover:bg-muted transition text-left cursor-pointer group"
-              title="Click to view and edit profile"
+              title={workspace ? 'Switch agency' : 'Click to view and edit profile'}
             >
               <div className="relative shrink-0">
                 {currentUser.avatar_url ? (
@@ -229,10 +242,10 @@ export function AppSidebar({ open = false, onClose }: AppSidebarProps) {
                 <DropdownMenuLabel className="text-xs text-muted-foreground font-semibold uppercase tracking-wider px-2 py-1">
                   My Account
                 </DropdownMenuLabel>
-                <Link href="/profile">
+                <Link href={accountPath}>
                   <DropdownMenuItem className="cursor-pointer text-xs font-medium py-2">
                     <User className="h-3.5 w-3.5 mr-2 text-foreground" />
-                    View & Edit Profile
+                    {workspace ? 'Switch agency' : 'View & Edit Profile'}
                   </DropdownMenuItem>
                 </Link>
                 <DropdownMenuSeparator />

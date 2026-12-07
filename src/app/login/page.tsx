@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { crmService } from '@/lib/crm-service';
+import { authenticateAgencyAccount } from '@/app/agencies/actions';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -25,11 +25,16 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 
-type AuthMode = 'signin' | 'signup';
+type AuthMode = 'signin' | 'signup' | 'company';
 
 export default function LoginPage() {
   const router = useRouter();
   const [mode, setMode] = useState<AuthMode>('signin');
+
+  const [agencyCode, setAgencyCode] = useState('');
+
+  // Company registration field
+  const [companyName, setCompanyName] = useState('');
 
   // Sign In fields
   const [signInEmail, setSignInEmail] = useState('');
@@ -47,80 +52,58 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    // If already logged in, redirect to dashboard
-    if (crmService.isAuthenticated()) {
-      router.replace('/');
+    const requested = new URLSearchParams(window.location.search).get('register');
+    if (requested === 'owner' || requested === 'staff') {
+      void Promise.resolve().then(() => setMode(requested === 'owner' ? 'company' : 'signup'));
     }
-  }, [router]);
+  }, []);
 
-  const handleSignInSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!signInEmail.trim()) {
-      toast.error('Please enter your email address');
-      return;
-    }
-    if (!signInPassword) {
-      toast.error('Please enter your password');
-      return;
-    }
+  const handleSignInSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const input = new FormData();
+    input.set('email', signInEmail.trim());
+    input.set('password', signInPassword);
     setLoading(true);
     try {
-      const user = await crmService.loginWithCredentials(
-        signInEmail.trim(),
-        signInPassword
-      );
-      toast.success(`Welcome back, ${user.full_name}!`);
-      router.push('/');
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Invalid credentials';
-      toast.error(message);
+      const result = await authenticateAgencyAccount('signin', {}, input);
+      if (result.error) toast.error(result.error);
+      else if (result.next) router.push(result.next);
+    } catch {
+      toast.error('Could not sign in. Try again.');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleSignUpSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-
-    if (!signUpFullName.trim()) {
-      toast.error('Please enter your full name');
-      return;
-    }
-    if (!signUpEmail.trim()) {
-      toast.error('Please enter your work email');
-      return;
-    }
-    if (!signUpPassword || signUpPassword.length < 6) {
-      toast.error('Password must be at least 6 characters long');
-      return;
-    }
+  const handleSignUpSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
     if (signUpPassword !== signUpConfirmPassword) {
-      toast.error('Passwords do not match');
+      toast.error('Passwords do not match.');
       return;
     }
 
+    const input = new FormData();
+    input.set('intent', 'register');
+    input.set('full_name', signUpFullName.trim());
+    input.set('email', signUpEmail.trim());
+    input.set('phone', signUpPhone.trim());
+    input.set('password', signUpPassword);
+    input.set('agency_name', companyName.trim());
+    input.set('code', agencyCode.trim());
     setLoading(true);
     try {
-      const result = await crmService.signUpWithCredentials({
-        fullName: signUpFullName.trim(),
-        email: signUpEmail.trim(),
-        password: signUpPassword,
-        phone: signUpPhone.trim() || undefined,
-      });
-
-      if (result.requiresEmailConfirmation) {
-        toast.success('Account registered! Please verify your email. An administrator will assign your workspace role.', {
-          duration: 6000,
-        });
-        setMode('signin');
+      const result = await authenticateAgencyAccount(mode === 'company' ? 'register' : 'join', {}, input);
+      if (result.error) toast.error(result.error);
+      else {
+        toast.success(result.message ?? 'Check your email to verify your account.');
         setSignInEmail(signUpEmail.trim());
-      } else {
-        toast.info('Account registered! An administrator must assign your role before full access is granted.');
-        router.push('/');
+        setSignInPassword('');
+        setSignUpPassword('');
+        setSignUpConfirmPassword('');
+        setMode('signin');
       }
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Registration failed';
-      toast.error(message);
+    } catch {
+      toast.error('Could not complete registration. Try again.');
     } finally {
       setLoading(false);
     }
@@ -191,21 +174,21 @@ export default function LoginPage() {
           <div className="space-y-4">
             <div className="text-left space-y-1.5">
               <h2 className="text-2xl font-bold tracking-tight text-foreground">
-                {mode === 'signin' ? 'Sign In to NestCRM' : 'Create an Account'}
+                {mode === 'signin' ? 'Sign In to NestCRM' : mode === 'company' ? 'Register Your Agency' : 'Join Your Agency'}
               </h2>
               <p className="text-xs sm:text-sm text-muted-foreground">
                 {mode === 'signin'
                   ? 'Access your property inventory and active buyer pipelines.'
-                  : 'Join your real estate sales team and manage property deals.'}
+                  : mode === 'company' ? 'Set up NestCRM for your agency.' : 'Enter the agency code provided by your owner.'}
               </p>
             </div>
 
             {/* Segmented Control Tabs */}
-            <div className="grid grid-cols-2 p-1 rounded-xl bg-muted/80 border border-border">
+            <div className="grid grid-cols-3 p-1 rounded-xl bg-muted/80 border border-border gap-1">
               <button
                 type="button"
                 onClick={() => setMode('signin')}
-                className={`py-2 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                className={`py-2 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                   mode === 'signin'
                     ? 'bg-card text-foreground shadow-xs'
                     : 'text-muted-foreground hover:text-foreground'
@@ -217,14 +200,26 @@ export default function LoginPage() {
               <button
                 type="button"
                 onClick={() => setMode('signup')}
-                className={`py-2 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                className={`py-2 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                   mode === 'signup'
                     ? 'bg-card text-foreground shadow-xs'
                     : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
                 <UserPlus className="h-3.5 w-3.5" />
-                Sign Up
+                Join Agency
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('company')}
+                className={`py-2 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                  mode === 'company'
+                    ? 'bg-card text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <Building className="h-3.5 w-3.5" />
+                Register Agency
               </button>
             </div>
           </div>
@@ -292,8 +287,35 @@ export default function LoginPage() {
               </form>
             </div>
           ) : (
-            /* ===================== SIGN UP VIEW ===================== */
+            /* ===================== SIGN UP / NEW COMPANY VIEW ===================== */
             <form onSubmit={handleSignUpSubmit} className="space-y-4">
+              {mode === 'company' ? (
+                <div className="space-y-1.5">
+                  <Label htmlFor="company-name" className="text-xs font-medium text-foreground">
+                    Agency name
+                  </Label>
+                  <div className="relative">
+                    <Building className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                    <Input
+                      id="company-name"
+                      type="text"
+                      value={companyName}
+                      onChange={(e) => setCompanyName(e.target.value)}
+                      placeholder="e.g. Apex Skyline Realty"
+                      className="pl-9 h-10 text-sm bg-card rounded-xl border-border"
+                      required
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  <Label htmlFor="agency-code" className="text-xs font-medium text-foreground">Agency code</Label>
+                  <Input id="agency-code" value={agencyCode} onChange={(event) => setAgencyCode(event.target.value)}
+                    autoComplete="off" autoCapitalize="characters" placeholder="XXXX-XXXX-XXXX-XXXX" maxLength={32} required />
+                  <p className="text-xs text-muted-foreground">Ask your agency owner for the code. They’ll review your request.</p>
+                </div>
+              )}
+
               <div className="space-y-1.5">
                 <Label htmlFor="signup-name" className="text-xs font-medium text-foreground">
                   Full Name
@@ -349,7 +371,7 @@ export default function LoginPage() {
 
               <div className="space-y-1.5">
                 <Label htmlFor="signup-password" className="text-xs font-medium text-foreground">
-                  Password (min 6 characters)
+                  Password (min 12 characters)
                 </Label>
                 <div className="relative">
                   <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
@@ -397,7 +419,7 @@ export default function LoginPage() {
                 className="w-full h-11 rounded-xl text-sm font-semibold shadow-md shadow-primary/20 gap-2 cursor-pointer bg-primary text-primary-foreground hover:bg-primary/90 mt-2"
               >
                 <UserPlus className="h-4 w-4" />
-                {loading ? 'Creating Account...' : 'Create Account & Access CRM'}
+                {loading ? 'Creating account…' : mode === 'company' ? 'Register agency' : 'Request access'}
                 <ArrowRight className="h-4 w-4 ml-auto" />
               </Button>
             </form>

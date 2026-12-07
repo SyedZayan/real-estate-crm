@@ -1,5 +1,5 @@
-import { AgencyLogin } from '@/app/agency-login/AgencyLogin';
+import { redirect } from 'next/navigation';
 
 export default function RegisterAgencyPage() {
-  return <AgencyLogin mode="register" />;
+  redirect('/login?register=owner');
 }

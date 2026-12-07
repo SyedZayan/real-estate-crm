@@ -29,8 +29,8 @@ export function PropertyEditor({ slug, property }: { slug: string; property?: Ag
   );
 }
 
-export function BuyerAndBookingForms({ slug, property, buyers }: {
-  slug: string; property: AgencyProperty; buyers: { id: string; name: string; phone: string }[];
+export function BuyerAndBookingForms({ slug, property, buyers, preferredBuyerId }: {
+  slug: string; property: AgencyProperty; buyers: { id: string; name: string; phone: string }[]; preferredBuyerId?: string;
 }) {
   const context = { slug, propertyId: property.id };
   return (
@@ -38,7 +38,7 @@ export function BuyerAndBookingForms({ slug, property, buyers }: {
       {buyers.length > 0 && (
         <AgencyForm action={bookProperty.bind(null, { ...context, version: property.version })}>
           {(pending) => <>
-            <label className={fieldClass}><span>Buyer</span><select name="lead" className={selectClass} required defaultValue="">
+            <label className={fieldClass}><span>Buyer</span><select name="lead" className={selectClass} required defaultValue={preferredBuyerId ?? ''}>
               <option value="" disabled>Select a buyer</option>
               {buyers.map((buyer) => <option key={buyer.id} value={buyer.id}>{buyer.name} · {buyer.phone}</option>)}
             </select></label>

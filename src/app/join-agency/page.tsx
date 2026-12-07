@@ -1,5 +1,5 @@
-import { AgencyLogin } from '@/app/agency-login/AgencyLogin';
+import { redirect } from 'next/navigation';
 
 export default function JoinAgencyPage() {
-  return <AgencyLogin mode="join" />;
+  redirect('/login?register=staff');
 }

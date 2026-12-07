@@ -1,57 +1,85 @@
+import { z } from 'zod';
 import Link from 'next/link';
-import { Building2, CalendarCheck, Clock3, Users } from 'lucide-react';
+import { CrmOverview, type OverviewMetrics } from '@/components/dashboard/CrmOverview';
+import { AgencyCode } from '@/components/layout/AgencyCode';
 import { agencyWorkspace } from '@/lib/agencies/server';
-import type { AgencyLead } from '@/lib/agencies/leads';
+import { LEAD_STAGES, type LeadStage } from '@/lib/types/crm';
+import { AgencyOverviewActions } from './OverviewActions';
 
-export default async function AgencyPortal({ params }: { params: Promise<{ slug: string }> }) {
+const totals = z.object({
+  stage_counts: z.record(z.string(), z.number()),
+  inventory: z.object({ available: z.number(), booked: z.number() }),
+  due_today: z.number(),
+  booking_values: z.record(z.string(), z.number()),
+});
+const dateLabel = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: 'UTC' });
+
+type BookingSummary = {
+  id: string; asking_price: number; deposit: number; currency: string;
+  lead: { name: string } | null; property: { name: string } | null;
+};
+type FollowUp = { id: string; lead_id: string; body: string; follow_up_on: string };
+
+function money(value: number, currency: string, compact = false) {
+  return new Intl.NumberFormat('en', { style: 'currency', currency, notation: compact ? 'compact' : 'standard' }).format(value);
+}
+
+export default async function AgencyPortal({ params, searchParams }: {
+  params: Promise<{ slug: string }>; searchParams: Promise<{ welcome?: string }>;
+}) {
   const { slug } = await params;
-  const { supabase, agencyId, isAdmin } = await agencyWorkspace(slug);
-  const base = '/agency/' + slug;
-  const [leads, properties, bookings, followUps, recent] = await Promise.all([
-    supabase.from('agency_leads').select('id', { head: true, count: 'exact' }).eq('agency_id', agencyId),
-    supabase.from('agency_properties').select('id', { head: true, count: 'exact' }).eq('agency_id', agencyId),
-    supabase.from('agency_bookings').select('id', { head: true, count: 'exact' }).eq('agency_id', agencyId).is('cancelled_at', null),
-    supabase.from('agency_lead_notes').select('id', { head: true, count: 'exact' })
-      .eq('agency_id', agencyId).is('completed_at', null).not('follow_up_on', 'is', null),
-    supabase.from('agency_lead_pipeline').select('id, name, stage').eq('agency_id', agencyId)
-      .order('created_at', { ascending: false }).order('id').limit(5)
-      .returns<Pick<AgencyLead, 'id' | 'name' | 'stage'>[]>(),
+  const { supabase, agencyId, user, isAdmin } = await agencyWorkspace(slug);
+  const welcome = (await searchParams).welcome === '1' && isAdmin;
+  const [summary, bookings, followUps, joinCode] = await Promise.all([
+    supabase.rpc('agency_overview', { p_agency: agencyId, p_today: new Date().toISOString().slice(0, 10) }),
+    supabase.from('agency_bookings').select('id, asking_price, deposit, currency, lead:agency_leads(name), property:agency_properties(name)')
+      .eq('agency_id', agencyId).is('cancelled_at', null).order('booked_at', { ascending: false }).limit(3)
+      .overrideTypes<BookingSummary[], { merge: false }>(),
+    supabase.from('agency_lead_notes').select('id, lead_id, body, follow_up_on').eq('agency_id', agencyId)
+      .is('completed_at', null).not('follow_up_on', 'is', null).order('follow_up_on').order('id').limit(6)
+      .returns<FollowUp[]>(),
+    welcome ? supabase.rpc('agency_join_code', { p_agency: agencyId }) : null,
   ]);
-  const cards = [
-    { label: isAdmin ? 'Leads' : 'My leads', value: leads.count, href: '/leads', icon: Users },
-    { label: 'Properties', value: properties.count, href: '/properties', icon: Building2 },
-    { label: 'Active bookings', value: bookings.count, href: '/bookings', icon: CalendarCheck },
-    { label: 'Open follow-ups', value: followUps.count, href: '/leads', icon: Clock3 },
-  ];
+  const parsed = totals.safeParse(summary.data);
+  if (summary.error || !parsed.success || bookings.error || followUps.error) {
+    console.error('Agency overview request failed', { summary: summary.error?.code, bookings: bookings.error?.code, followUps: followUps.error?.code });
+    throw new Error('Could not load the agency overview');
+  }
 
-  return (
-    <main className="mx-auto w-full max-w-6xl space-y-6 px-5 py-8 lg:px-8">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold">Dashboard</h1>
-        <div className="flex gap-2">
-          <Link href={base + '/leads'} className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">Open leads</Link>
-          {isAdmin && <Link href={base + '/team'} className="rounded-md border border-input bg-card px-4 py-2 text-sm font-medium">Manage team</Link>}
-        </div>
-      </header>
-      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        {cards.map(({ label, value, href, icon: Icon }) => (
-          <Link href={base + href} key={label} className="space-y-3 rounded-lg border bg-card p-4 hover:border-primary/50">
-            <div className="flex items-center gap-2 text-sm text-muted-foreground"><Icon aria-hidden className="size-4 text-primary" />{label}</div>
-            <p className="text-2xl font-semibold">{value ?? 'Unavailable'}</p>
-          </Link>
-        ))}
-      </div>
-      <section className="rounded-lg border bg-card">
-        <h2 className="border-b px-4 py-3 font-semibold">{isAdmin ? 'Recent leads' : 'My recent leads'}</h2>
-        {recent.error ? <p className="p-4 text-sm" role="alert">Could not load recent leads.</p>
-          : recent.data.length ? <ul className="divide-y">
-            {recent.data.map((lead) => <li key={lead.id}>
-              <Link href={base + '/leads/' + lead.id} className="flex justify-between gap-3 p-4 text-sm hover:bg-muted">
-                <span className="font-medium">{lead.name}</span><span className="text-muted-foreground">{lead.stage}</span>
-              </Link>
-            </li>)}
-          </ul> : <p className="p-4 text-sm text-muted-foreground">There are no leads to show yet.</p>}
+  const leadIds = [...new Set(followUps.data.map(({ lead_id }) => lead_id))];
+  const leads = leadIds.length ? await supabase.from('agency_lead_pipeline').select('id, name, stage')
+    .eq('agency_id', agencyId).in('id', leadIds).returns<{ id: string; name: string; stage: LeadStage }[]>() : null;
+  if (leads?.error) throw new Error('Could not load follow-up leads');
+
+  const leadInfo = new Map(leads?.data?.map((lead) => [lead.id, lead]));
+  const counts = Object.fromEntries(LEAD_STAGES.map((stage) => [stage, parsed.data.stage_counts[stage] ?? 0])) as Record<LeadStage, number>;
+  const totalLeads = Object.values(counts).reduce((sum, count) => sum + count, 0);
+  const metrics: OverviewMetrics = {
+    totalLeads, activeLeads: totalLeads - counts.Booked - counts.Lost, bookedLeads: counts.Booked, leadsByStage: counts,
+    availableUnits: parsed.data.inventory.available, bookedUnits: parsed.data.inventory.booked, followUpsToday: parsed.data.due_today,
+    value: Object.entries(parsed.data.booking_values).map(([currency, value]) => money(value, currency, true)).join(' · ') || '—',
+    bookings: bookings.data.map((booking) => ({
+      id: booking.id,
+      name: booking.lead?.name ?? 'Buyer',
+      initials: booking.lead?.name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase() || 'B',
+      property: booking.property?.name ?? 'Property',
+      value: money(booking.asking_price, booking.currency),
+      deposit: money(booking.deposit, booking.currency),
+    })),
+    followUps: followUps.data.map((note) => ({
+      id: note.id, note: note.body, date: dateLabel.format(new Date(note.follow_up_on)), lead: leadInfo.get(note.lead_id),
+    })),
+  };
+
+  return <>
+    {joinCode && !joinCode.error && typeof joinCode.data === 'string' && (
+      <section className="space-y-2 rounded-lg border bg-card p-4">
+        <h2 className="font-semibold">Your agency code</h2>
+        <p className="text-sm text-muted-foreground">Share this code with your team and approve their requests in <Link href={`/agency/${slug}/team`} className="text-primary hover:underline">Team</Link>.</p>
+        <AgencyCode code={joinCode.data} />
       </section>
-    </main>
-  );
+    )}
+    <CrmOverview metrics={metrics} name={user.full_name} base={`/agency/${slug}`} valueLabel="Booked Property Value"
+      actions={<AgencyOverviewActions slug={slug} />} />
+  </>;
 }

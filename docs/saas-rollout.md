@@ -8,11 +8,11 @@ The first release uses one Next.js application, managed PostgreSQL, Supabase Aut
 - [x] Add atomic agency provisioning for a verified Supabase user. The new membership is an administrator of that agency.
 - [x] Add `GET /api/agencies` for active memberships and `POST /api/agencies` for provisioning. The POST body takes `name` and `slug`.
 - [x] Add PostgreSQL checks for membership isolation, revoked access, duplicate slugs, and rejected provisioning by anonymous or unverified users.
-- [x] Use `/login` as the main entry point. New owners register an agency. Staff use the separate invitation flow to join. Sign-in opens the dashboard directly for users with one agency.
+- [x] Use the original CRM login and registration screen. Owners register an agency, and staff sign up using its agency code. Sign-in opens the existing CRM dashboard for users with one agency.
 - [x] Add a membership-gated portal at `/agency/[slug]`. An unavailable agency and an agency outside the caller's membership both return 404 to a signed-in user.
-- [x] Let an agency admin issue a seven-day, single-use code for a sales representative. Redemption requires a verified Supabase identity with the invited email. Only the code digest is stored.
-- [x] Add the Team screen so administrators can invite staff, see members, and remove or restore salesperson access. Lead assignment stays in each lead's details.
-- [ ] Add invitation cancellation and audit history. Codes are shared manually until transactional email delivery is configured.
+- [x] Generate a unique reusable agency code when the owner registers. Verified staff use the code to request access. Admin approval creates the salesperson membership.
+- [x] Add agency codes and join-request approval to Team. Admins can also view members and remove or restore salesperson access. Lead assignment stays in each lead's details.
+- [ ] Add agency code rotation and a review history screen. Review decisions are recorded in PostgreSQL.
 
 ## Phase 2 · CRM authorization and data migration
 
@@ -32,7 +32,8 @@ The first release uses one Next.js application, managed PostgreSQL, Supabase Aut
 - [x] Add private property photos and videos with agency permissions and short-lived viewing links. The first release uses direct uploads up to 25 MB per file.
 - [ ] Add resumable video uploads, media organization, and retention and cleanup rules.
 - [ ] Add private uploads and authorize downloads against the current lead assignment and agency membership. Record document and role changes for audit.
-- [x] Add the shared agency sidebar and role-based dashboard with leads, open follow-ups, properties, and active bookings. Add a bookings list with cancellation history.
+- [x] Connect agency users to the existing NestCRM dashboard and sidebar. Reuse the original pipeline, lead table, inventory cards, and booking log with agency data. Dashboard lead counts, follow-ups, and booking values use the same permissions as the records below them.
+- [ ] Bring the remaining legacy form fields and project/tower hierarchy into the agency data model as part of the import. The current agency inventory is one listing per bookable unit.
 
 ## Phase 4 · Pilot and release
 
@@ -43,7 +44,7 @@ The first release uses one Next.js application, managed PostgreSQL, Supabase Aut
 
 See [Supabase staging setup](./supabase-staging.md) for the migration order, read-only checks, environment configuration, and pilot verification steps. A separate staging project is still needed. No live migrations have been applied for this branch.
 
-The SaaS entry point is `/login`. Configure Supabase Auth to require email confirmation and send confirmation mail before enabling agency signup. After confirming the email, the user returns to `/login`. Existing CRM routes and local changes are retained. For a local legacy UI check, set `NESTCRM_ENABLE_LEGACY_LOGIN=1` and use `/login?legacy=1`. Deploy the full SaaS flow only after legacy data access has been removed and the tenant policies have been verified in staging.
+The SaaS entry point is the original `/login` screen. Configure Supabase Auth to require email confirmation and send confirmation mail before enabling agency signup. After confirming the email, the user returns to `/login`. The original CRM overview, navigation, pipeline, inventory cards, and booking log are the shared screens. Deploy the full SaaS flow only after legacy data access has been removed and tenant policies have been verified in staging.
 
 The migration chain and the SQL suites under `supabase/tests` passed on disposable PostgreSQL 18 with minimal Supabase Auth and Storage schemas and test roles. The production build and signed-out workspace routes passed locally. Staging still needs to verify deployed PostgREST access, confirmation email delivery, and the full invitation flow with real Supabase sessions.
 

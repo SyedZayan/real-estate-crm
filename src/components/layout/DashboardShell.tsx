@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { crmService } from '@/lib/crm-service';
 import { AppSidebar } from './AppSidebar';
 import { AppHeader } from './AppHeader';
+import { useCrmWorkspace } from './CrmWorkspace';
 
 interface DashboardShellProps {
   children: React.ReactNode;
@@ -22,10 +23,12 @@ export function DashboardShell({
   const [sidebarOpen, setSidebarOpen] = React.useState(false);
   const [isCheckingAuth, setIsCheckingAuth] = React.useState(true);
   const [userRole, setUserRole] = React.useState<string | null>(null);
+  const workspace = useCrmWorkspace();
   const pathname = usePathname();
   const router = useRouter();
 
   React.useEffect(() => {
+    if (workspace) return;
     // Check authentication
     if (!crmService.isAuthenticated()) {
       router.replace('/login');
@@ -41,7 +44,7 @@ export function DashboardShell({
     };
     window.addEventListener('crm-user-changed', handleUserChanged);
     return () => window.removeEventListener('crm-user-changed', handleUserChanged);
-  }, [router]);
+  }, [router, workspace]);
 
   // Auto-close the mobile drawer whenever the route changes
   React.useEffect(() => {
@@ -58,7 +61,7 @@ export function DashboardShell({
     };
   }, [sidebarOpen]);
 
-  if (isCheckingAuth) {
+  if (!workspace && isCheckingAuth) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
         <div className="flex flex-col items-center gap-3">
@@ -70,7 +73,7 @@ export function DashboardShell({
   }
 
   // If user registered but has not been assigned a role by the administrator yet
-  if (userRole === 'pending') {
+  if (!workspace && userRole === 'pending') {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background p-4 sm:p-6">
         <div className="w-full max-w-md p-6 sm:p-8 rounded-3xl border border-border/80 bg-card shadow-lg text-center space-y-5">
