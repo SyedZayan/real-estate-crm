@@ -1,47 +1,57 @@
 import Link from 'next/link';
-import { notFound, redirect } from 'next/navigation';
-import { InviteSalesRepForm } from '@/app/agencies/forms';
-import { agencyMemberships, getAgencySession } from '@/lib/agencies/server';
-import { agencySlug } from '@/lib/agencies/validation';
+import { Building2, CalendarCheck, Clock3, Users } from 'lucide-react';
+import { agencyWorkspace } from '@/lib/agencies/server';
+import type { AgencyLead } from '@/lib/agencies/leads';
 
 export default async function AgencyPortal({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
-  if (!agencySlug.safeParse(slug).success) notFound();
-
-  const session = await getAgencySession();
-  if (session.status === 'signed-out') redirect('/agencies');
-  if (session.status === 'unavailable') throw new Error('Agency session verification unavailable');
-
-  const { data, error } = await agencyMemberships(session, slug);
-  if (error) {
-    console.error('Agency portal lookup failed', { code: error.code });
-    throw new Error('Agency portal lookup failed');
-  }
-
-  const membership = data?.[0];
-  if (!membership) notFound();
+  const { supabase, agencyId, isAdmin } = await agencyWorkspace(slug);
+  const base = '/agency/' + slug;
+  const [leads, properties, bookings, followUps, recent] = await Promise.all([
+    supabase.from('agency_leads').select('id', { head: true, count: 'exact' }).eq('agency_id', agencyId),
+    supabase.from('agency_properties').select('id', { head: true, count: 'exact' }).eq('agency_id', agencyId),
+    supabase.from('agency_bookings').select('id', { head: true, count: 'exact' }).eq('agency_id', agencyId).is('cancelled_at', null),
+    supabase.from('agency_lead_notes').select('id', { head: true, count: 'exact' })
+      .eq('agency_id', agencyId).is('completed_at', null).not('follow_up_on', 'is', null),
+    supabase.from('agency_lead_pipeline').select('id, name, stage').eq('agency_id', agencyId)
+      .order('created_at', { ascending: false }).order('id').limit(5)
+      .returns<Pick<AgencyLead, 'id' | 'name' | 'stage'>[]>(),
+  ]);
+  const cards = [
+    { label: isAdmin ? 'Leads' : 'My leads', value: leads.count, href: '/leads', icon: Users },
+    { label: 'Properties', value: properties.count, href: '/properties', icon: Building2 },
+    { label: 'Active bookings', value: bookings.count, href: '/bookings', icon: CalendarCheck },
+    { label: 'Open follow-ups', value: followUps.count, href: '/leads', icon: Clock3 },
+  ];
 
   return (
-    <main className="mx-auto w-full max-w-3xl space-y-6 px-5 py-12">
-      <Link href="/agencies" className="text-sm font-medium text-primary hover:underline">All agency workspaces</Link>
-      <header className="space-y-1">
-        <h1 className="text-2xl font-semibold">{membership.agency.name}</h1>
-        <p className="text-sm text-muted-foreground">{membership.role === 'admin' ? 'Administrator' : 'Sales representative'}</p>
+    <main className="mx-auto w-full max-w-6xl space-y-6 px-5 py-8 lg:px-8">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-semibold">Dashboard</h1>
+        <div className="flex gap-2">
+          <Link href={base + '/leads'} className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">Open leads</Link>
+          {isAdmin && <Link href={base + '/team'} className="rounded-md border border-input bg-card px-4 py-2 text-sm font-medium">Manage team</Link>}
+        </div>
       </header>
-      <nav aria-label="Agency" className="flex flex-wrap gap-3">
-        <Link href={`/agency/${slug}/leads`} className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">
-          {membership.role === 'admin' ? 'Leads' : 'My leads'}
-        </Link>
-        <Link href={`/agency/${slug}/properties`} className="rounded-md border border-input px-4 py-2 text-sm font-medium">
-          Properties
-        </Link>
-      </nav>
-      {membership.role === 'admin' && (
-        <section className="max-w-md space-y-4 rounded-lg border bg-card p-5">
-          <h2 className="font-semibold">Invite a salesperson</h2>
-          <InviteSalesRepForm agencyId={membership.agency.id} />
-        </section>
-      )}
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        {cards.map(({ label, value, href, icon: Icon }) => (
+          <Link href={base + href} key={label} className="space-y-3 rounded-lg border bg-card p-4 hover:border-primary/50">
+            <div className="flex items-center gap-2 text-sm text-muted-foreground"><Icon aria-hidden className="size-4 text-primary" />{label}</div>
+            <p className="text-2xl font-semibold">{value ?? 'Unavailable'}</p>
+          </Link>
+        ))}
+      </div>
+      <section className="rounded-lg border bg-card">
+        <h2 className="border-b px-4 py-3 font-semibold">{isAdmin ? 'Recent leads' : 'My recent leads'}</h2>
+        {recent.error ? <p className="p-4 text-sm" role="alert">Could not load recent leads.</p>
+          : recent.data.length ? <ul className="divide-y">
+            {recent.data.map((lead) => <li key={lead.id}>
+              <Link href={base + '/leads/' + lead.id} className="flex justify-between gap-3 p-4 text-sm hover:bg-muted">
+                <span className="font-medium">{lead.name}</span><span className="text-muted-foreground">{lead.stage}</span>
+              </Link>
+            </li>)}
+          </ul> : <p className="p-4 text-sm text-muted-foreground">There are no leads to show yet.</p>}
+      </section>
     </main>
   );
 }

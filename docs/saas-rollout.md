@@ -8,10 +8,11 @@ The first release uses one Next.js application, managed PostgreSQL, Supabase Aut
 - [x] Add atomic agency provisioning for a verified Supabase user. The new membership is an administrator of that agency.
 - [x] Add `GET /api/agencies` for active memberships and `POST /api/agencies` for provisioning. The POST body takes `name` and `slug`.
 - [x] Add PostgreSQL checks for membership isolation, revoked access, duplicate slugs, and rejected provisioning by anonymous or unverified users.
-- [x] Add agency account signup and sign-in, agency registration, and workspace selection at `/agencies`.
+- [x] Use `/login` as the main entry point. New owners register an agency. Staff use the separate invitation flow to join. Sign-in opens the dashboard directly for users with one agency.
 - [x] Add a membership-gated portal at `/agency/[slug]`. An unavailable agency and an agency outside the caller's membership both return 404 to a signed-in user.
 - [x] Let an agency admin issue a seven-day, single-use code for a sales representative. Redemption requires a verified Supabase identity with the invited email. Only the code digest is stored.
-- [ ] Add member management, invitation cancellation, and audit history. Codes are shared manually until transactional email delivery is configured.
+- [x] Add the Team screen so administrators can invite staff, see members, and remove or restore salesperson access. Lead assignment stays in each lead's details.
+- [ ] Add invitation cancellation and audit history. Codes are shared manually until transactional email delivery is configured.
 
 ## Phase 2 · CRM authorization and data migration
 
@@ -31,7 +32,7 @@ The first release uses one Next.js application, managed PostgreSQL, Supabase Aut
 - [x] Add private property photos and videos with agency permissions and short-lived viewing links. The first release uses direct uploads up to 25 MB per file.
 - [ ] Add resumable video uploads, media organization, and retention and cleanup rules.
 - [ ] Add private uploads and authorize downloads against the current lead assignment and agency membership. Record document and role changes for audit.
-- [ ] Add company-wide dashboards for admins and assigned-work dashboards for sales representatives.
+- [x] Add the shared agency sidebar and role-based dashboard with leads, open follow-ups, properties, and active bookings. Add a bookings list with cancellation history.
 
 ## Phase 4 · Pilot and release
 
@@ -42,7 +43,7 @@ The first release uses one Next.js application, managed PostgreSQL, Supabase Aut
 
 See [Supabase staging setup](./supabase-staging.md) for the migration order, read-only checks, environment configuration, and pilot verification steps. A separate staging project is still needed. No live migrations have been applied for this branch.
 
-Migrations `004_agency_workspaces.sql` and `005_agency_invitations.sql` add the agency foundation alongside the legacy CRM. Use `/agencies` for the new onboarding flow. Configure Supabase Auth to require email confirmation and send confirmation mail before enabling agency signup. After confirming the email, the user returns to `/agencies` and signs in with the invited account. The existing CRM screens still use their legacy account and data paths. Deploy the full SaaS flow only after legacy access has been removed and the tenant policies have been verified in staging.
+The SaaS entry point is `/login`. Configure Supabase Auth to require email confirmation and send confirmation mail before enabling agency signup. After confirming the email, the user returns to `/login`. Existing CRM routes and local changes are retained. For a local legacy UI check, set `NESTCRM_ENABLE_LEGACY_LOGIN=1` and use `/login?legacy=1`. Deploy the full SaaS flow only after legacy data access has been removed and the tenant policies have been verified in staging.
 
 The migration chain and the SQL suites under `supabase/tests` passed on disposable PostgreSQL 18 with minimal Supabase Auth and Storage schemas and test roles. The production build and signed-out workspace routes passed locally. Staging still needs to verify deployed PostgREST access, confirmation email delivery, and the full invitation flow with real Supabase sessions.
 

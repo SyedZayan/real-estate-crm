@@ -7,14 +7,14 @@ Use a separate Supabase project and a preview deployment for the SaaS pilot. Use
 1. Create a fresh staging project and open its SQL Editor. Confirm that the project header identifies staging before applying any changes.
 2. Run `supabase/check_saas_setup.sql` first to see what is already present. Stop if the project has an unexpected mix of existing objects and missing migrations so the history can be reconciled.
 3. On a fresh project, run the complete contents of `001_initial_schema.sql` from `supabase/migrations`. It creates the original Supabase profile trigger required by the current app. Skip the legacy demo grants in `002_allow_anon_access.sql` and `003_profiles_demo_access.sql` for this manual staging setup.
-4. Run `004_agency_workspaces.sql`, `005_agency_invitations.sql`, `006_agency_property_workflow.sql`, `007_agency_property_media.sql`, and `008_agency_lead_pipeline.sql` in order. Run one complete file at a time and confirm it succeeds before continuing. These files change the staging database.
+4. Run migrations `004` through `009` in order. Run one complete file at a time and confirm it succeeds before continuing. These files change the staging database.
 5. Re-run `supabase/check_saas_setup.sql`. The SaaS relations should be present, `property-media` should be private, and the legacy anonymous policies should be absent. The legacy authenticated flows still exist, so keep this staging project on sample data. If switching to the Supabase CLI later, reconcile its migration history with the manual setup before using `db push`.
 
 ## Connect and test the preview
 
 1. Configure the preview with `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` from the staging project. The application also accepts the legacy `NEXT_PUBLIC_SUPABASE_ANON_KEY` in place of the publishable key.
-2. In Supabase Auth, enable email confirmation and set the preview’s `/agencies` URL as the Site URL. Verify that confirmation emails arrive before asking anyone to use the portal. Supabase’s built-in mail service only sends to project team addresses. Configure custom SMTP for other testers.
-3. At `/agencies`, create an admin account and two salesperson accounts. Verify them, create one agency as the admin, then invite each salesperson from the agency page.
+2. In Supabase Auth, enable email confirmation and set the preview’s `/login` URL as the Site URL. Verify that confirmation emails arrive before asking anyone to use the portal. Supabase’s built-in mail service only sends to project team addresses. Configure custom SMTP for other testers.
+3. At `/login`, choose **Register an agency**, verify the owner account, sign in, and name the agency. On **Team**, create invitations for two salespeople. Each salesperson uses **Join with an invitation** to create their account, verify their email, and join. Use the **Team** page to verify that removing and restoring a salesperson’s access takes effect.
 4. Create ten leads, assign one to the first salesperson, and confirm their search count is one. Open an unassigned lead URL as that salesperson and expect a 404. Add a note and follow-up, reassign the lead to the second salesperson, and check that access follows the assignment.
 5. Add a property, upload a sample photo and video, book it against an assigned lead, and cancel it as an admin. Create a second agency and verify that its users cannot open the first agency’s lead, property, or private media through the app.
 

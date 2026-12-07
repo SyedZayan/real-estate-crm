@@ -16,6 +16,10 @@ SELECT '007', 'property-media bucket',
        COALESCE((SELECT CASE WHEN public THEN 'Public' ELSE 'Private' END
                  FROM storage.buckets WHERE id = 'property-media'), 'Missing')
 UNION ALL
+SELECT '009', 'salesperson access control',
+       CASE WHEN to_regprocedure('public.set_agency_sales_access(uuid,uuid,boolean)') IS NULL
+            THEN 'Missing' ELSE 'Present' END
+UNION ALL
 SELECT 'Legacy', 'anonymous CRM policies',
        CASE WHEN EXISTS (
            SELECT 1 FROM pg_policies WHERE schemaname = 'public'

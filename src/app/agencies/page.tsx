@@ -1,23 +1,28 @@
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
+import { agencyEntry } from '@/lib/agencies/onboarding';
 import { agencyMemberships, getAgencySession } from '@/lib/agencies/server';
-import { AcceptInvitationForm, AgencyAccountForm, AgencySignOutForm, NewAgencyForm } from './forms';
+import { AcceptInvitationForm, AgencySignOutForm, NewAgencyForm } from './forms';
 
-export default async function AgenciesPage() {
+export default async function AgenciesPage({ searchParams }: { searchParams: Promise<{ mode?: string; choose?: string }> }) {
+  const query = await searchParams;
+  const mode = agencyEntry(query.mode);
   const session = await getAgencySession();
+  if (session.status === 'signed-out') {
+    redirect({ signin: '/login', register: '/register-agency', join: '/join-agency' }[mode]);
+  }
   const memberships = session.status === 'signed-in' ? await agencyMemberships(session) : null;
+  if (mode === 'signin' && query.choose !== '1' && memberships?.data?.length === 1) {
+    redirect(`/agency/${memberships.data[0].agency.slug}`);
+  }
 
   return (
     <main className="mx-auto w-full max-w-3xl space-y-6 px-5 py-12">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold">Agency workspaces</h1>
+        <h1 className="text-2xl font-semibold">{mode === 'register' ? 'Set up your agency' : mode === 'join' ? 'Join an agency' : 'Your agencies'}</h1>
         {session.status === 'signed-in' && <AgencySignOutForm />}
       </header>
       {session.status === 'unavailable' && <p role="alert">Agency workspaces are temporarily unavailable.</p>}
-      {session.status === 'signed-out' && (
-        <section className="max-w-md rounded-lg border bg-card p-5">
-          <AgencyAccountForm />
-        </section>
-      )}
       {session.status === 'signed-in' && <>
         {memberships?.error && <p role="alert">Could not load your agencies. Refresh to try again.</p>}
         {!!memberships?.data?.length && (
@@ -32,16 +37,13 @@ export default async function AgenciesPage() {
             ))}
           </ul>
         )}
-        <div className="grid gap-4 sm:grid-cols-2">
-          <section className="space-y-4 rounded-lg border bg-card p-5">
-            <h2 className="font-semibold">Register an agency</h2>
-            <NewAgencyForm />
-          </section>
-          <section className="space-y-4 rounded-lg border bg-card p-5">
-            <h2 className="font-semibold">Accept an invitation</h2>
-            <AcceptInvitationForm />
-          </section>
-        </div>
+        {mode !== 'signin' && <section className="max-w-md rounded-lg border bg-card p-5">
+          {mode === 'register' ? <NewAgencyForm /> : <AcceptInvitationForm />}
+        </section>}
+        {mode === 'signin' && <nav aria-label="Agency options" className="flex flex-wrap gap-5 text-sm font-medium text-primary">
+          <Link href="/agencies?mode=register" className="hover:underline">Register an agency</Link>
+          <Link href="/agencies?mode=join" className="hover:underline">Accept an invitation</Link>
+        </nav>}
       </>}
     </main>
   );
