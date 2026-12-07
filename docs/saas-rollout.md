@@ -18,7 +18,8 @@ The first release uses one Next.js application, managed PostgreSQL, Supabase Aut
 - [x] Add agency-owned properties, assigned buyers, and bookings with same-agency foreign keys. Start with one listing per bookable property or unit.
 - [x] Build property search, add and edit, removal from active inventory, buyer selection, booking, and booking cancellation in the agency portal.
 - [x] Keep booking history after cancellation or property removal. Enforce one active booking per property and prevent removing a property with an active booking.
-- [x] Verify that a salesperson assigned one of ten buyers can read only that buyer in PostgreSQL. Reassignment is available at the database layer. The agent management and lead assignment screens are pending.
+- [x] Add lead search, stage filters, assignment, notes, and dated follow-ups. An active booking moves a lead to Booked. Cancelling the last active booking restores the previous stage.
+- [x] Verify in PostgreSQL that a salesperson assigned one of ten leads can read only that lead, and that reassignment transfers access to its notes and follow-ups.
 - [ ] Inventory legacy records and reconcile agency owners and lead assignments with verified user identities. Establish a migration plan for each source before importing.
 - [ ] Add agency ownership and same-agency foreign keys throughout leads, notes, inventory, and bookings.
 - [ ] Replace demo policies and the legacy booking RPC. Derive the actor from the verified session and preserve the database booking transaction and unique confirmed booking constraint.
@@ -38,6 +39,8 @@ The first release uses one Next.js application, managed PostgreSQL, Supabase Aut
 - [ ] Add deployment checks, monitoring, and tenant-scoped feature flags. Introduce background work as exports and reminders require it.
 
 ## Deployment status
+
+See [Supabase staging setup](./supabase-staging.md) for the migration order, read-only checks, environment configuration, and pilot verification steps. A separate staging project is still needed. No live migrations have been applied for this branch.
 
 Migrations `004_agency_workspaces.sql` and `005_agency_invitations.sql` add the agency foundation alongside the legacy CRM. Use `/agencies` for the new onboarding flow. Configure Supabase Auth to require email confirmation and send confirmation mail before enabling agency signup. After confirming the email, the user returns to `/agencies` and signs in with the invited account. The existing CRM screens still use their legacy account and data paths. Deploy the full SaaS flow only after legacy access has been removed and the tenant policies have been verified in staging.
 

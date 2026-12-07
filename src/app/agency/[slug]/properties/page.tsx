@@ -1,5 +1,6 @@
 import Link from 'next/link';
-import { bookedProperties, propertyWorkspace, type AgencyProperty } from '@/lib/agencies/property-workspace';
+import { bookedProperties, type AgencyProperty } from '@/lib/agencies/property-workspace';
+import { agencyWorkspace } from '@/lib/agencies/server';
 import { PropertyEditor } from './PropertyForms';
 
 const pageSize = 24;
@@ -10,7 +11,7 @@ export default async function PropertiesPage({ params, searchParams }: {
 }) {
   const { slug } = await params;
   const query = await searchParams;
-  const workspace = await propertyWorkspace(slug);
+  const workspace = await agencyWorkspace(slug);
   const { supabase, agencyId, isAdmin } = workspace;
   const page = /^\d{1,5}$/.test(query.page ?? '') ? Math.max(1, Number(query.page)) : 1;
   const search = typeof query.q === 'string' ? query.q.trim().slice(0, 120) : '';

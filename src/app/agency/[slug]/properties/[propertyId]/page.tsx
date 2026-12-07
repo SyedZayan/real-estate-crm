@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { z } from 'zod';
-import { bookedProperties, propertyWorkspace, type AgencyProperty } from '@/lib/agencies/property-workspace';
+import { bookedProperties, type AgencyProperty } from '@/lib/agencies/property-workspace';
+import { agencyWorkspace } from '@/lib/agencies/server';
 import { BookingCancellation, BuyerAndBookingForms, PropertyEditor, PropertyRemoval } from '../PropertyForms';
 import { PropertyMediaUpload } from '../PropertyMedia';
 
@@ -11,7 +12,7 @@ export default async function PropertyPage({ params, searchParams }: {
 }) {
   const { slug, propertyId } = await params;
   if (!z.uuid().safeParse(propertyId).success) notFound();
-  const workspace = await propertyWorkspace(slug);
+  const workspace = await agencyWorkspace(slug);
   const { supabase, agencyId, isAdmin } = workspace;
   const path = '/agency/' + slug + '/properties';
   const { data: property, error } = await supabase.from('agency_properties')

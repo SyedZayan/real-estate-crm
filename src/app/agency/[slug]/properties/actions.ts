@@ -4,7 +4,8 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { z } from 'zod';
 import type { FormResult } from '@/app/agencies/actions';
-import { propertyCurrencies, propertyWorkspace } from '@/lib/agencies/property-workspace';
+import { propertyCurrencies } from '@/lib/agencies/property-workspace';
+import { agencyWorkspace } from '@/lib/agencies/server';
 
 type Context = { slug: string; propertyId?: string; version?: number };
 const amount = z.string().trim().regex(/^\d{1,12}(\.\d{1,2})?$/).transform(Number);
@@ -27,7 +28,7 @@ function mutationError(error: { code: string; message: string }, fallback: strin
 }
 
 export async function saveProperty(context: Context, _: FormResult, form: FormData): Promise<FormResult> {
-  const { supabase, agencyId } = await propertyWorkspace(context.slug);
+  const { supabase, agencyId } = await agencyWorkspace(context.slug);
   const parsed = z.object({
     name: z.string().trim().min(1).max(120),
     address: z.string().trim().min(1).max(300),
@@ -52,7 +53,7 @@ export async function saveProperty(context: Context, _: FormResult, form: FormDa
 }
 
 export async function removeProperty(context: Required<Pick<Context, 'slug' | 'propertyId'>>, _: FormResult, form: FormData): Promise<FormResult> {
-  const { supabase, agencyId } = await propertyWorkspace(context.slug);
+  const { supabase, agencyId } = await agencyWorkspace(context.slug);
   if (form.get('confirm') !== 'on') return { error: 'Confirm that you want to remove this property.' };
   const { error } = await supabase.rpc('remove_agency_property', { p_agency: agencyId, p_property: context.propertyId });
   if (error) return mutationError(error, 'Could not remove the property.');
@@ -62,7 +63,7 @@ export async function removeProperty(context: Required<Pick<Context, 'slug' | 'p
 }
 
 export async function addBuyer(context: Context, _: FormResult, form: FormData): Promise<FormResult> {
-  const { supabase, agencyId } = await propertyWorkspace(context.slug);
+  const { supabase, agencyId } = await agencyWorkspace(context.slug);
   const input = z.object({ name: z.string().trim().min(1).max(120), phone: z.string().trim().min(1).max(40) })
     .safeParse({ name: form.get('name'), phone: form.get('phone') });
   if (!input.success) return { error: 'Enter the buyer’s name and phone number.' };
@@ -74,7 +75,7 @@ export async function addBuyer(context: Context, _: FormResult, form: FormData):
 }
 
 export async function bookProperty(context: Required<Context>, _: FormResult, form: FormData): Promise<FormResult> {
-  const { supabase, agencyId } = await propertyWorkspace(context.slug);
+  const { supabase, agencyId } = await agencyWorkspace(context.slug);
   const input = z.object({ lead: z.uuid(), deposit: amount }).safeParse({ lead: form.get('lead'), deposit: form.get('deposit') });
   if (!input.success) return { error: 'Choose a buyer and enter a valid deposit amount.' };
 
@@ -88,7 +89,7 @@ export async function bookProperty(context: Required<Context>, _: FormResult, fo
 }
 
 export async function cancelBooking(context: Required<Pick<Context, 'slug' | 'propertyId'>> & { bookingId: string }, _: FormResult, form: FormData): Promise<FormResult> {
-  const { supabase, agencyId } = await propertyWorkspace(context.slug);
+  const { supabase, agencyId } = await agencyWorkspace(context.slug);
   if (form.get('confirm') !== 'on') return { error: 'Confirm that you want to cancel this booking.' };
   const { error } = await supabase.rpc('cancel_agency_booking', {
     p_agency: agencyId, p_property: context.propertyId, p_booking: context.bookingId,
