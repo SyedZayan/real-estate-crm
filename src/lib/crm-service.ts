@@ -1,3 +1,4 @@
+import { bookingPageSize, demoTotals } from './booking-report';
 import {
   Lead,
   LeadStage,
@@ -5,6 +6,7 @@ import {
   Project,
   Building,
   Booking,
+  BookingTotal,
   LeadNote,
   Profile,
   DashboardMetrics,
@@ -19,6 +21,9 @@ import {
   INITIAL_NOTES,
 } from './mock-data';
 import { createClient } from './supabase/client';
+
+
+
 
 const STORAGE_KEY_PREFIX = 'realestate_crm_';
 
@@ -75,9 +80,11 @@ class CRMStore {
       this.leads = [];
       this.notes = [];
       this.bookings = [];
-      this.profiles = INITIAL_PROFILES;
-      this.currentUserId = INITIAL_PROFILES[0].id;
-      this.isAuthenticated = loadState('is_authenticated', false);
+      // Inventory and analytics fallbacks call init again during a live session.
+      if (!this.isAuthenticated) {
+        this.profiles = [];
+        this.currentUserId = '';
+      }
       return;
     }
     this.profiles = loadState('profiles', INITIAL_PROFILES);
@@ -124,6 +131,20 @@ export const crmStore = new CRMStore();
 // ============================================================================
 
 export const crmService = {
+  async restoreProfile(id: string): Promise<Profile> {
+    
+    const client = createClient();
+    if (!client) throw Error('Supabase is unavailable.');
+    const { data, error } = await client.from('profiles').select('*').eq('id', id).single();
+    if (error || !data) throw Error('Unable to load your CRM profile.');
+    const profile = data as Profile;
+    crmStore.profiles = [profile];
+    crmStore.currentUserId = profile.id;
+    crmStore.isAuthenticated = true;
+    window.dispatchEvent(new Event('crm-auth-changed'));
+    window.dispatchEvent(new Event('crm-user-changed'));
+    return profile;
+  },
   // Authentication & session management
   isAuthenticated(): boolean {
     return crmStore.isAuthenticated;
@@ -143,6 +164,7 @@ export const crmService = {
 
   async loginWithCredentials(email: string, password?: string): Promise<Profile> {
     const cleanEmail = email.toLowerCase().trim();
+    
     const supabase = createClient();
 
     if (supabase && password) {
@@ -154,27 +176,7 @@ export const crmService = {
         throw new Error(error.message);
       }
       if (data?.user) {
-        // Fetch or create profile corresponding to Supabase user
-        let user = crmStore.profiles.find((p) => p.email.toLowerCase() === cleanEmail);
-        if (!user) {
-          user = {
-            id: data.user.id,
-            email: data.user.email || cleanEmail,
-            full_name: data.user.user_metadata?.full_name || cleanEmail.split('@')[0],
-            role: (data.user.user_metadata?.role as 'admin' | 'sales_rep') || 'sales_rep',
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-          };
-          crmStore.profiles.push(user);
-        }
-        crmStore.currentUserId = user.id;
-        crmStore.isAuthenticated = true;
-        crmStore.persist();
-        if (isBrowser()) {
-          window.dispatchEvent(new Event('crm-auth-changed'));
-          window.dispatchEvent(new Event('crm-user-changed'));
-        }
-        return user;
+        return this.restoreProfile(data.user.id);
       }
     }
 
@@ -213,7 +215,7 @@ export const crmService = {
       }
     }
 
-    let user = crmStore.profiles.find((p) => p.email.toLowerCase() === cleanEmail);
+    const user = crmStore.profiles.find((p) => p.email.toLowerCase() === cleanEmail);
     if (!user) {
       throw new Error('Incorrect email or password. Please verify your credentials and try again.');
     }
@@ -249,6 +251,7 @@ export const crmService = {
     const cleanName = params.fullName.trim();
     // Newly registered users default to 'pending' until an administrator assigns a role
     const role: UserRole = params.role || 'pending';
+    
     const supabase = createClient();
 
     if (supabase) {
@@ -270,7 +273,7 @@ export const crmService = {
 
       const requiresConfirmation = data.user && !data.session;
 
-      // Create local user profile to mirror DB schema
+      // Confirmation emails do not create an authenticated browser session.
       const newUser: Profile = {
         id: data.user?.id || crypto.randomUUID(),
         email: cleanEmail,
@@ -281,24 +284,8 @@ export const crmService = {
         updated_at: new Date().toISOString(),
       };
 
-      const existingIndex = crmStore.profiles.findIndex((p) => p.email.toLowerCase() === cleanEmail);
-      if (existingIndex >= 0) {
-        crmStore.profiles[existingIndex] = newUser;
-      } else {
-        crmStore.profiles.push(newUser);
-      }
-
-      crmStore.currentUserId = newUser.id;
-      crmStore.isAuthenticated = true;
-      crmStore.persist();
-
-      if (isBrowser()) {
-        window.dispatchEvent(new Event('crm-auth-changed'));
-        window.dispatchEvent(new Event('crm-user-changed'));
-      }
-
       return {
-        user: newUser,
+        user: data.session ? await this.restoreProfile(data.session.user.id) : newUser,
         requiresEmailConfirmation: !!requiresConfirmation,
       };
     }
@@ -378,6 +365,7 @@ export const crmService = {
   },
 
   async logout(): Promise<void> {
+    
     const supabase = createClient();
     if (supabase) {
       try {
@@ -469,6 +457,14 @@ export const crmService = {
   },
 
   async getAllProfiles(): Promise<Profile[]> {
+    const client = createClient();
+    if (client) {
+      const current = this.getCurrentUser();
+      if (!current) return [];
+      if (current.role !== 'admin') return [current];
+      const { data, error } = await client.rpc('team_members');
+      return error ? [current] : (data as Profile[]).filter(p => p.role === 'admin' || p.role === 'sales_rep');
+    }
     if (isBrowser()) {
       try {
         const res = await fetch('/api/users');
@@ -545,14 +541,24 @@ export const crmService = {
     stage?: LeadStage | 'All';
     assignedTo?: string | 'All';
     search?: string;
+    archived?: boolean;
+    priority?: string;
+    offset?: number;
+    limit?: number;
+    signal?: AbortSignal;
   }): Promise<Lead[]> {
+    
     const supabase = createClient();
     if (supabase) {
       try {
         let query = supabase
           .from('leads')
-          .select(`*, assigned_profile:profiles!assigned_to(*)`)
-          .order('created_at', { ascending: false });
+          .select('*')
+          .order('created_at', { ascending: false }).order('id',{ascending:false});
+        query = filters?.archived ? query.not('archived_at','is',null) : query.is('archived_at',null);
+        if(filters?.priority) query=query.eq('priority', filters.priority);
+        if(filters?.limit) query=query.range(filters.offset??0,(filters.offset??0)+filters.limit-1);
+        if(filters?.signal) query=query.abortSignal(filters.signal);
 
         if (filters?.stage && filters.stage !== 'All') {
           query = query.eq('stage', filters.stage);
@@ -560,22 +566,22 @@ export const crmService = {
         if (filters?.assignedTo && filters.assignedTo !== 'All') {
           query = query.eq('assigned_to', filters.assignedTo);
         }
-        if (filters?.search) {
-          query = query.or(
-            `first_name.ilike.%${filters.search}%,last_name.ilike.%${filters.search}%,phone.ilike.%${filters.search}%`
-          );
-        }
-
-        const { data, error } = await query;
-        if (!error && data) return data as Lead[];
-      } catch {
-        // Fallback to local store
+        const term = filters?.search?.trim().replace(/[^\p{L}\p{N}@.+ -]/gu,'').slice(0,100);
+        if(term) query=query.or(['first_name','last_name','phone','email'].map(k=>k+'.ilike.%'+term+'%').join(','));
+        const {data,error}=await query;
+        if(error) throw Error(error.code==='42703'?'Apply the lead management update (011) in Supabase.':'Could not load leads.');
+        return data as Lead[];
+      } catch(error) {
+        if(filters?.limit) throw error;
+        return [];
       }
     }
 
     // Local filter fallback
     crmStore.init();
-    let result = [...crmStore.leads];
+    let result = crmStore.leads.filter(l=>Boolean(l.archived_at)===Boolean(filters?.archived)
+      && (!filters?.priority || (l.priority??'Warm')===filters.priority));
+    if(filters?.limit) result=result.slice(filters.offset??0,(filters.offset??0)+filters.limit);
 
     if (filters?.stage && filters.stage !== 'All') {
       result = result.filter((l) => l.stage === filters.stage);
@@ -600,31 +606,26 @@ export const crmService = {
     }));
   },
 
-  async getLeadById(id: string): Promise<(Lead & { notes: LeadNote[] }) | null> {
-    const supabase = createClient();
-    if (supabase) {
-      try {
-        const { data: leadData } = await supabase
-          .from('leads')
-          .select(`*, assigned_profile:profiles!assigned_to(*)`)
-          .eq('id', id)
-          .single();
+  async leadNotes(id: string, offset = 0) {
+    const client = createClient();
+    if (!client) return {notes: [] as LeadNote[], moreNotes:false};
+    const { data,error } = await client.from('lead_notes')
+      .select('*, author_profile:profiles!author_id(full_name)')
+      .eq('lead_id',id).order('created_at',{ascending:false}).order('id',{ascending:false})
+      .range(offset,offset+20);
+    if(error) throw Error('Cannot load notes.');
+    return {notes:data.slice(0,20) as unknown as LeadNote[],moreNotes:data.length>20};
+  },
 
-        const { data: notesData } = await supabase
-          .from('lead_notes')
-          .select(`*, author_profile:profiles!author_id(*)`)
-          .eq('lead_id', id)
-          .order('created_at', { ascending: false });
-
-        if (leadData) {
-          return {
-            ...(leadData as Lead),
-            notes: (notesData as LeadNote[]) || [],
-          };
-        }
-      } catch {
-        // Fallback
-      }
+  async getLeadById(id: string): Promise<(Lead & {notes: LeadNote[]; moreNotes?: boolean; notesFailed?: boolean}) | null> {
+    
+    const client = createClient();
+    if(client) {
+      const [record, notes] = await Promise.all([
+        client.from('leads').select('*').eq('id',id).maybeSingle(),
+        this.leadNotes(id).catch(()=>({notes:[],moreNotes:false,notesFailed:true})),
+      ]);
+      return record.data ? {...record.data as Lead,...notes} : null;
     }
 
     crmStore.init();
@@ -646,38 +647,48 @@ export const crmService = {
     };
   },
 
+  async editLead(lead: Lead, changes: Partial<Lead>): Promise<Lead> {
+    const client = createClient();
+    const patch={...changes};
+    if(patch.assigned_to===lead.assigned_to) delete patch.assigned_to;
+    if(client){
+      const {data,error}=await client.from('leads').update(patch).eq('id',lead.id)
+        .eq('updated_at',lead.updated_at).select().maybeSingle();
+      if(error) throw Error(error.code==='23505'||error.code==='P0001'?error.message:'Could not update this lead. Check your access.');
+      if(!data)throw Error('This lead changed or access was removed. Refresh before editing.');
+      return data as Lead;
+    }
+    crmStore.init();
+    const row=crmStore.leads.find(l=>l.id===lead.id);
+    if(!row)throw Error('Lead unavailable.');
+    Object.assign(row,patch,{updated_at:new Date().toISOString()});
+    crmStore.persist();
+    return {...row};
+  },
+
   async createLead(input: Omit<Lead, 'id' | 'created_at' | 'updated_at'>): Promise<Lead> {
+    
     const supabase = createClient();
+    const user = this.getCurrentUser();
+    if (user.role === 'sales_rep') input = { ...input, assigned_to: user.id };
     if (supabase) {
-      try {
-        const isValidUuid = (val?: string | null) =>
-          Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
-
-        const insertPayload: Record<string, string | number | null> = {
-          first_name: input.first_name,
-          last_name: input.last_name,
-          email: input.email || null,
-          phone: input.phone,
-          budget_min: input.budget_min || 0,
-          budget_max: input.budget_max || 0,
-          preferred_type: input.preferred_type || null,
-          source: input.source || 'Website',
-          stage: input.stage || 'New',
-          assigned_to: input.assigned_to && isValidUuid(input.assigned_to) ? input.assigned_to : null,
-          created_by: isValidUuid(crmStore.currentUserId) ? crmStore.currentUserId : null,
-        };
-
-        const { data, error } = await supabase
-          .from('leads')
-          .insert(insertPayload)
-          .select(`*, assigned_profile:profiles!assigned_to(*)`)
-          .single();
-
-        if (!error && data) return data as Lead;
-        if (error) console.error('Supabase createLead error:', error);
-      } catch (err) {
-        console.error('Failed to create lead in Supabase:', err);
-      }
+      const {data,error} = await supabase.from('leads').insert({
+        first_name: input.first_name, last_name: input.last_name,
+        email: input.email || null, phone: input.phone,
+        budget_min: input.budget_min, budget_max: input.budget_max,
+        preferred_type: input.preferred_type || null, source: input.source, stage: input.stage,
+        assigned_to: input.assigned_to, created_by: user.id,
+        ...(input.budget_currency ? {
+          budget_currency:input.budget_currency,desired_city:input.desired_city,locality:input.locality,
+          purpose:input.purpose,min_beds:input.min_beds,min_baths:input.min_baths,min_area:input.min_area,
+        }:{}),
+        priority: input.priority, lost_reason: input.lost_reason,
+      }).select().single();
+      if(error && ['23505','P0001'].includes(error.code))throw Error(error.message);
+      if (error || !data) throw new Error(error?.code === '42501'
+        ? 'Lead access denied. Check team permissions and the selected owner.'
+        : 'Could not save this lead. Check your connection and try again.');
+      return data as Lead;
     }
 
     crmStore.init();
@@ -695,14 +706,12 @@ export const crmService = {
   },
 
   async updateLeadStage(id: string, stage: LeadStage): Promise<void> {
+    
     const supabase = createClient();
     if (supabase) {
-      try {
-        await supabase.from('leads').update({ stage, updated_at: new Date().toISOString() }).eq('id', id);
-        return;
-      } catch {
-        // Fallback
-      }
+      const {error} = await supabase.from('leads').update({ stage, updated_at: new Date().toISOString() }).eq('id', id).select('id').single();
+      if (error) throw new Error('Could not update the lead stage.');
+      return;
     }
 
     crmStore.init();
@@ -714,18 +723,12 @@ export const crmService = {
     }
   },
 
-  async assignLead(id: string, assignedTo: string): Promise<void> {
+  async assignLead(id: string, assignedTo: string | null): Promise<void> {
     const supabase = createClient();
     if (supabase) {
-      try {
-        const isValidUuid = (val?: string | null) =>
-          Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
-        const assignedUuid = isValidUuid(assignedTo) ? assignedTo : null;
-        await supabase.from('leads').update({ assigned_to: assignedUuid, updated_at: new Date().toISOString() }).eq('id', id);
-        return;
-      } catch {
-        // Fallback
-      }
+      const {error} = await supabase.from('leads').update({ assigned_to: assignedTo, updated_at: new Date().toISOString() }).eq('id', id).select('id').single();
+      if (error) throw new Error('Could not assign the lead.');
+      return;
     }
 
     crmStore.init();
@@ -737,29 +740,15 @@ export const crmService = {
     }
   },
 
-  async addLeadNote(leadId: string, note: string, followUpDate?: string): Promise<LeadNote> {
+  async addLeadNote(leadId: string, note: string, followUpDate?: string, taskType='Follow-up'): Promise<LeadNote> {
     const currentUser = this.getCurrentUser();
     const supabase = createClient();
     if (supabase) {
-      try {
-        const isValidUuid = (val?: string | null) =>
-          Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
-        const authorUuid = isValidUuid(currentUser.id) ? currentUser.id : null;
-
-        const { data, error } = await supabase
-          .from('lead_notes')
-          .insert({
-            lead_id: leadId,
-            author_id: authorUuid,
-            note,
-            follow_up_date: followUpDate || null,
-          })
-          .select()
-          .single();
-        if (!error && data) return data as LeadNote;
-      } catch {
-        // Fallback
-      }
+      const {data,error} = await supabase.from('lead_notes').insert({
+        lead_id: leadId, author_id: currentUser.id, note, follow_up_date: followUpDate || null, ...(followUpDate ? {task_type:taskType}:{}),
+      }).select().single();
+      if (error || !data) throw new Error('Could not save the note.');
+      return data as LeadNote;
     }
 
     crmStore.init();
@@ -782,6 +771,7 @@ export const crmService = {
   // INVENTORY & PROPERTIES
   // --------------------------------------------------------------------------
   async getProjects(): Promise<(Project & { building_count: number; unit_count: number })[]> {
+    
     const supabase = createClient();
     if (supabase) {
       try {
@@ -809,6 +799,7 @@ export const crmService = {
               city: p.city,
               description: p.description,
               status: p.status,
+              media_cover: p.media_cover,
               featured_image: p.featured_image || 'https://images.unsplash.com/photo-1545324418-cc1a3fa10c00?auto=format&fit=crop&w=800&q=80',
               created_at: p.created_at,
               updated_at: p.updated_at,
@@ -838,6 +829,7 @@ export const crmService = {
   },
 
   async createProject(input: {
+    media?: string[];
     name: string;
     location: string;
     city: string;
@@ -847,35 +839,13 @@ export const crmService = {
   }): Promise<Project> {
     const supabase = createClient();
     if (supabase) {
-      try {
-        const { data: projectData, error: projectError } = await supabase
-          .from('projects')
-          .insert({
-            name: input.name,
-            location: input.location,
-            city: input.city,
-            status: input.status,
-          })
-          .select()
-          .single();
-
-        if (projectError) throw new Error(projectError.message);
-        if (!projectData) throw new Error('Project was not created.');
-
-        const { error: buildingError } = await supabase
-          .from('buildings')
-          .insert({
-            project_id: projectData.id,
-            name: input.buildingName,
-            total_floors: input.totalFloors,
-          });
-
-        if (buildingError) throw new Error(buildingError.message);
-        return projectData as Project;
-      } catch (err) {
-        const message = err instanceof Error ? err.message : 'Failed to create property in Supabase.';
-        throw new Error(message);
-      }
+      const { data, error } = await supabase.rpc('create_inventory_project', {
+        title: input.name, address: input.location, city_name: input.city,
+        phase: input.status, tower: input.buildingName, floors: input.totalFloors,
+        files: input.media ?? [],
+      }).single();
+      if (error || !data) throw Error(error?.message || 'Property could not be created.');
+      return data as Project;
     }
 
     crmStore.init();
@@ -906,6 +876,7 @@ export const crmService = {
   },
 
   async getBuildings(projectId?: string): Promise<Building[]> {
+    
     const supabase = createClient();
     if (supabase) {
       try {
@@ -942,33 +913,42 @@ export const crmService = {
     status?: 'Available' | 'Booked' | 'All';
     type?: string;
   }): Promise<PropertyUnit[]> {
+    
     const supabase = createClient();
     if (supabase) {
       try {
-        let query = supabase
-          .from('units')
-          .select(`
-            *,
-            building:buildings (
-              *,
-              project:projects (*)
-            )
-          `)
-          .order('unit_number', { ascending: true });
+        const inventoryQuery = (includeCover: boolean) => {
+          let query = supabase
+            .from('units')
+            .select(`
+              id,building_id,unit_number,type,floor,area_sqft,price,status,created_at,updated_at,listing_name,assigned_to,
+              ${includeCover ? 'media_cover,' : ''}
+              unit_locations(currency),
+              building:buildings (
+                *,
+                project:projects (*)
+              )
+            `)
+            .order('unit_number', { ascending: true });
 
-        if (filters?.buildingId && filters.buildingId !== 'All') {
-          query = query.eq('building_id', filters.buildingId);
-        }
-        if (filters?.status && filters.status !== 'All') {
-          query = query.eq('status', filters.status);
-        }
-        if (filters?.type && filters.type !== 'All') {
-          query = query.eq('type', filters.type);
-        }
+          if (filters?.buildingId && filters.buildingId !== 'All') {
+            query = query.eq('building_id', filters.buildingId);
+          }
+          if (filters?.status && filters.status !== 'All') {
+            query = query.eq('status', filters.status);
+          }
+          if (filters?.type && filters.type !== 'All') {
+            query = query.eq('type', filters.type);
+          }
 
-        const { data, error } = await query;
+          return query;
+        };
+        let result = await inventoryQuery(true);
+        // Allow the portal to keep showing existing units before migration 009.
+        if (result.error?.code === '42703') result = await inventoryQuery(false);
+        const { data, error } = result;
         if (!error && data) {
-          let units = data as PropertyUnit[];
+          let units = data as unknown as PropertyUnit[];
           if (filters?.projectId && filters.projectId !== 'All') {
             units = units.filter(
               (u) =>
@@ -1014,7 +994,7 @@ export const crmService = {
     });
   },
 
-  async createUnit(input: Pick<PropertyUnit, 'building_id' | 'unit_number' | 'type' | 'floor' | 'area_sqft' | 'price'>): Promise<PropertyUnit> {
+  async createUnit(input: { media?: string[] } & Pick<PropertyUnit, 'building_id' | 'unit_number' | 'type' | 'floor' | 'area_sqft' | 'price'>): Promise<PropertyUnit> {
     const supabase = createClient();
     if (supabase) {
       try {
@@ -1027,7 +1007,7 @@ export const crmService = {
             floor: input.floor,
             area_sqft: input.area_sqft,
             price: input.price,
-            status: 'Available',
+            ...(input.media?.length ? {media: input.media} : {}),
           })
           .select(`
             *,
@@ -1148,6 +1128,8 @@ export const crmService = {
       unit_id: params.unitId,
       booked_by: currentUser.id,
       booking_amount: params.bookingAmount,
+      reserved_price: unit.price,
+      currency: unit.unit_locations?.currency ?? 'USD',
       booking_date: new Date().toISOString(),
       status: 'Confirmed',
       notes: params.notes || null,
@@ -1183,35 +1165,35 @@ export const crmService = {
   // --------------------------------------------------------------------------
   // BOOKINGS
   // --------------------------------------------------------------------------
-  async getBookings(): Promise<Booking[]> {
-    const supabase = createClient();
-    if (supabase) {
-      try {
-        const { data, error } = await supabase
-          .from('bookings')
-          .select(`
-            *,
-            lead:leads(*),
-            unit:units(
-              *,
-              building:buildings(
-                *,
-                project:projects(*)
-              )
-            )
-          `)
-          .order('created_at', { ascending: false });
-
-        if (!error && data) {
-          return data as Booking[];
-        }
-        return [];
-      } catch (err) {
-        console.error('Failed to load bookings from Supabase:', err);
-        return [];
-      }
+  async getBookingPage(page: number) {
+    const client = createClient();
+    const start = page * bookingPageSize;
+    if (!client) {
+      const rows = this.demoBookings();
+      return {rows: rows.slice(start,start + bookingPageSize), count:rows.length, totals:demoTotals(rows)};
     }
+    const [bookings, totals] = await Promise.all([
+      client.from('bookings').select(`
+        id,booking_date,booking_amount,status,agent_name,currency,reserved_price,estimated,
+        lead:leads(id,first_name,last_name,phone),
+        unit:units(unit_number,type,building:buildings(name))
+      `, {count:'exact'}).order('booking_date',{ascending:false}).order('id',{ascending:false})
+        .range(start,start+bookingPageSize-1),
+      client.rpc('booking_totals'),
+    ]);
+    if (bookings.error || totals.error) throw Error('Booking report unavailable.');
+    return {rows:bookings.data as unknown as Booking[], count:bookings.count ?? 0, totals:totals.data as BookingTotal[]};
+  },
 
+  async confirmedBy(userId: string) {
+    const client = createClient();
+    if (!client) return this.demoBookings().filter(b=>b.status==='Confirmed' && b.booked_by===userId).length;
+    const {count,error}=await client.from('bookings').select('id',{head:true,count:'exact'})
+      .eq('booked_by',userId).eq('status','Confirmed');
+    return error ? null : count;
+  },
+
+  demoBookings(): Booking[] {
     crmStore.init();
     return crmStore.bookings.map((b) => {
       const lead = crmStore.leads.find((l) => l.id === b.lead_id);
@@ -1233,77 +1215,60 @@ export const crmService = {
   // DASHBOARD METRICS
   // --------------------------------------------------------------------------
   async getDashboardMetrics(): Promise<DashboardMetrics> {
+    
     const supabase = createClient();
     if (supabase) {
-      try {
-        const [leadsRes, unitsRes, bookingsRes, notesRes] = await Promise.all([
-          supabase.from('leads').select('*'),
-          supabase.from('units').select('id, price, status'),
-          supabase.from('bookings').select('*, lead:leads(*), unit:units(*, building:buildings(*, project:projects(*)))').order('created_at', { ascending: false }),
-          supabase.from('lead_notes').select('*, lead:leads(*)').order('created_at', { ascending: false }),
+      const today = new Date();
+      today.setHours(0,0,0,0);
+      const tomorrow = new Date(today);
+      tomorrow.setDate(today.getDate()+1);
+      const [summary, followUps] = await Promise.all([
+        supabase.rpc('dashboard_summary',{day_start:today.toISOString(),day_end:tomorrow.toISOString()}),
+        supabase.from('lead_notes').select('id,note,follow_up_date,lead:leads!inner(id,first_name,last_name,stage)').is('lead.archived_at',null)
+          .not('follow_up_date','is',null).not('is_completed','is',true)
+          .order('follow_up_date').order('id').limit(6),
+      ]);
+      if (summary.error?.code === 'PGRST202' || summary.error?.code === '42883') {
+        // Before migration 010, use only scoped leads, units and notes. Never
+        // read the old unrestricted bookings table to reconstruct totals.
+        const stages: Record<LeadStage, number> = {
+          New: 0, Contacted: 0, 'Site Visit': 0, Interested: 0, Negotiation: 0, Booked: 0, Lost: 0,
+        };
+        const [available, booked, due, ...counts] = await Promise.all([
+          supabase.from('units').select('id',{count:'exact',head:true}).eq('status','Available'),
+          supabase.from('units').select('id',{count:'exact',head:true}).eq('status','Booked'),
+          supabase.from('lead_notes').select('id',{count:'exact',head:true})
+            .not('is_completed','is',true).gte('follow_up_date',today.toISOString()).lt('follow_up_date',tomorrow.toISOString()),
+          ...Object.keys(stages).map(stage => supabase.from('leads')
+            .select('id',{count:'exact',head:true}).eq('stage',stage)),
         ]);
-
-        if (!leadsRes.error && !unitsRes.error && leadsRes.data && unitsRes.data) {
-          const leads = (leadsRes.data || []) as Lead[];
-          const units = (unitsRes.data || []) as PropertyUnit[];
-          const bookings = (bookingsRes.data || []) as Booking[];
-          const notes = (notesRes.data || []) as (LeadNote & { lead?: Lead })[];
-
-          const stageCounts: Record<LeadStage, number> = {
-            New: 0,
-            Contacted: 0,
-            'Site Visit': 0,
-            Interested: 0,
-            Negotiation: 0,
-            Booked: 0,
-            Lost: 0,
-          };
-
-          leads.forEach((l) => {
-            if (stageCounts[l.stage] !== undefined) {
-              stageCounts[l.stage]++;
-            }
-          });
-
-          const totalRevenue = bookings.reduce((sum, b) => sum + (Number(b.unit?.price) || Number(b.booking_amount) || 0), 0);
-          const availableUnits = units.filter((u) => u.status === 'Available').length;
-          const bookedUnits = units.filter((u) => u.status === 'Booked').length;
-
-          const now = new Date();
-          const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-          const endOfToday = startOfToday + 24 * 3600 * 1000;
-
-          const upcomingFollowUps = notes
-            .filter((n) => n.follow_up_date && !n.is_completed)
-            .sort((a, b) => new Date(a.follow_up_date!).getTime() - new Date(b.follow_up_date!).getTime());
-
-          const followUpsToday = upcomingFollowUps.filter((n) => {
-            const t = new Date(n.follow_up_date!).getTime();
-            return t >= startOfToday && t <= endOfToday;
-          }).length;
-
-          return {
-            totalLeads: leads.length,
-            activeLeads: leads.filter((l) => l.stage !== 'Booked' && l.stage !== 'Lost').length,
-            bookedLeads: stageCounts['Booked'] || 0,
-            totalRevenue,
-            availableUnits,
-            bookedUnits,
-            followUpsToday,
-            leadsByStage: stageCounts,
-            recentBookings: bookings.slice(0, 5),
-            upcomingFollowUps: upcomingFollowUps.slice(0, 6),
-          };
+        if ([available,booked,...counts].some(r=>r.error || r.count == null)) {
+          throw Error('Dashboard unavailable.');
         }
-      } catch (err) {
-        console.error('Failed to load dashboard metrics from Supabase:', err);
+        (Object.keys(stages) as LeadStage[]).forEach((stage,i)=>{ stages[stage]=counts[i].count!; });
+        const totalLeads = Object.values(stages).reduce((sum,n)=>sum+n,0);
+        return {
+          reportingSetupRequired:true, recentUnavailable:true, bookingTotals:[], recentBookings:[],
+          totalLeads, activeLeads:totalLeads-stages.Booked-stages.Lost, bookedLeads:stages.Booked,
+          leadsByStage:stages, availableUnits:available.count!, bookedUnits:booked.count!,
+          followUpsToday:due.count ?? 0, followUpsUnavailable:!!followUps.error || due.count == null,
+          upcomingFollowUps:(followUps.data ?? []) as unknown as DashboardMetrics['upcomingFollowUps'],
+        };
       }
+      if (summary.error || !summary.data) throw Error('Dashboard unavailable.');
+      const recent = await supabase.from('bookings')
+        .select('id,currency,estimated,reserved_price,booking_amount,lead:leads(first_name,last_name),unit:units(unit_number,type)')
+        .eq('status','Confirmed').order('booking_date',{ascending:false}).order('id',{ascending:false}).limit(3);
+      return {
+        ...summary.data, recentBookings:recent.data ?? [], upcomingFollowUps:followUps.data ?? [],
+        recentUnavailable:!!recent.error, followUpsUnavailable:!!followUps.error,
+      } as DashboardMetrics;
     }
 
     crmStore.init();
     const leads = crmStore.leads;
     const units = crmStore.units;
-    const bookings = await this.getBookings();
+    const bookings = this.demoBookings().filter(b=>b.status==='Confirmed');
 
     const stageCounts: Record<LeadStage, number> = {
       New: 0,
@@ -1338,7 +1303,6 @@ export const crmService = {
       return t >= startOfToday && t <= endOfToday;
     }).length;
 
-    const totalRevenue = bookings.reduce((sum, b) => sum + (b.unit?.price || b.booking_amount), 0);
     const bookedUnits = units.filter((u) => u.status === 'Booked').length;
     const availableUnits = units.filter((u) => u.status === 'Available').length;
 
@@ -1346,7 +1310,7 @@ export const crmService = {
       totalLeads: leads.length,
       activeLeads: leads.filter((l) => l.stage !== 'Booked' && l.stage !== 'Lost').length,
       bookedLeads: stageCounts['Booked'],
-      totalRevenue,
+      bookingTotals: demoTotals(bookings),
       availableUnits,
       bookedUnits,
       followUpsToday,

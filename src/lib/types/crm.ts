@@ -1,4 +1,4 @@
-export type UserRole = 'admin' | 'sales_rep' | 'pending';
+export type UserRole = 'admin' | 'sales_rep' | 'pending' | 'inactive';
 
 export interface Profile {
   id: string;
@@ -38,7 +38,18 @@ export type LeadSource =
   | 'Real Estate Portal'
   | 'Cold Call';
 
+export type LeadPriority = 'Hot' | 'Warm' | 'Cold';
 export interface Lead {
+  budget_currency?: string;
+  desired_city?: string | null;
+  locality?: string | null;
+  purpose?: string | null;
+  min_beds?: number | null;
+  min_baths?: number | null;
+  min_area?: number | null;
+  priority?: LeadPriority;
+  lost_reason?: string | null;
+  archived_at?: string | null;
   id: string;
   first_name: string;
   last_name: string;
@@ -58,6 +69,7 @@ export interface Lead {
 }
 
 export interface LeadNote {
+  task_type?: string;
   id: string;
   lead_id: string;
   author_id?: string | null;
@@ -71,6 +83,7 @@ export interface LeadNote {
 export type ProjectStatus = 'Planning' | 'Under Construction' | 'Ready to Move' | 'Sold Out';
 
 export interface Project {
+  media_cover?: string | null;
   id: string;
   name: string;
   location: string;
@@ -97,6 +110,11 @@ export type UnitType = '1BHK' | '2BHK' | '3BHK' | '4BHK' | 'Penthouse' | 'Studio
 export type UnitStatus = 'Available' | 'Booked';
 
 export interface PropertyUnit {
+  media?: string[];
+  media_cover?: string | null;
+  listing_name?: string | null;
+  assigned_to?: string | null;
+  unit_locations?: { currency: string } | null;
   id: string;
   building_id: string;
   unit_number: string;
@@ -112,7 +130,19 @@ export interface PropertyUnit {
 
 export type BookingStatus = 'Confirmed' | 'Cancelled';
 
+export interface BookingTotal {
+  currency: string;
+  count: number;
+  reserved: number;
+  tokens: number;
+  estimated: boolean;
+}
+
 export interface Booking {
+  reserved_price?: number;
+  currency?: string;
+  estimated?: boolean;
+  agent_name?: string | null;
   id: string;
   lead_id: string;
   unit_id: string;
@@ -129,10 +159,13 @@ export interface Booking {
 }
 
 export interface DashboardMetrics {
+  reportingSetupRequired?: boolean;
+  recentUnavailable?: boolean;
+  followUpsUnavailable?: boolean;
   totalLeads: number;
   activeLeads: number;
   bookedLeads: number;
-  totalRevenue: number;
+  bookingTotals: BookingTotal[];
   availableUnits: number;
   bookedUnits: number;
   followUpsToday: number;

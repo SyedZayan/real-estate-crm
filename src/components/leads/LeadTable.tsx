@@ -1,4 +1,7 @@
 'use client';
+import {Priority} from './Priority';
+
+import { formatLeadBudget } from '@/lib/lead-budget';
 
 import React from 'react';
 import { Lead, LeadStage, LEAD_STAGES } from '@/lib/types/crm';
@@ -61,7 +64,7 @@ export function LeadTable({ leads, onStageChange, onBookLead }: LeadTableProps) 
                   className="font-bold text-foreground hover:text-indigo-600 dark:hover:text-indigo-400 transition flex flex-col"
                 >
                   <span>
-                    {lead.first_name} {lead.last_name}
+                    {lead.first_name} {lead.last_name} <Priority value={lead.priority}/>
                   </span>
                   <span className="text-[11px] font-normal text-muted-foreground">
                     Interested in {lead.preferred_type || 'General Units'}
@@ -77,7 +80,7 @@ export function LeadTable({ leads, onStageChange, onBookLead }: LeadTableProps) 
               </TableCell>
 
               <TableCell className="text-xs font-medium text-foreground">
-                ${lead.budget_min.toLocaleString()} – ${lead.budget_max.toLocaleString()}
+                {formatLeadBudget(lead)}
               </TableCell>
 
               <TableCell>

@@ -1,4 +1,10 @@
 'use client';
+import { Matches } from '@/components/leads/Matches';
+import { LeadActivity } from '@/components/leads/LeadActivity';
+import { Priority } from '@/components/leads/Priority';
+import { LeadModal } from '@/components/leads/LeadModal';
+
+import { formatLeadBudget } from '@/lib/lead-budget';
 
 import React, { useState, useEffect, use } from 'react';
 import { Lead, LeadNote, LeadStage, LEAD_STAGES, Profile } from '@/lib/types/crm';
@@ -9,13 +15,7 @@ import { BookingModal } from '@/components/bookings/BookingModal';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import {
   Phone,
@@ -36,33 +36,67 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
   const resolvedParams = use(params);
   const leadId = resolvedParams.id;
 
-  const [lead, setLead] = useState<(Lead & { notes: LeadNote[] }) | null>(null);
+  const [lead, setLead] = useState<
+    (Lead & { notes: LeadNote[]; moreNotes?: boolean; notesFailed?: boolean }) | null
+  >(null);
+  const [editor, setEditor] = useState<'edit' | 'lost'>();
+  const [confirmArchive, setConfirmArchive] = useState(false);
+  const [savingArchive, setSavingArchive] = useState(false);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [noteText, setNoteText] = useState('');
+  const [taskType, setTaskType] = useState('Call');
   const [followUpDate, setFollowUpDate] = useState('');
+  const [matchedUnit, setMatchedUnit] = useState<string>();
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
+  const [loadingNotes, setLoadingNotes] = useState(false);
+  const [resolved, setResolved] = useState('');
   const [savingNote, setSavingNote] = useState(false);
 
-  useEffect(() => {
-    loadLeadData();
-    crmService.getAllProfiles().then((p) => setProfiles(p));
-  }, [leadId]);
-
-  const loadLeadData = async () => {
+  const loadLeadData = React.useCallback(async () => {
     const data = await crmService.getLeadById(leadId);
     setLead(data);
-  };
+  }, [leadId]);
+
+  useEffect(() => {
+    let active = true;
+    crmService.getLeadById(leadId).then((data) => {
+      if (active) {
+        setLead(data);
+        setResolved(leadId);
+      }
+    });
+    crmService.getAllProfiles().then((data) => {
+      if (active) setProfiles(data);
+    });
+    return () => {
+      active = false;
+    };
+  }, [leadId]);
 
   const handleStageChange = async (newStage: LeadStage) => {
     if (!lead) return;
-    await crmService.updateLeadStage(lead.id, newStage);
+    if (newStage === 'Lost') {
+      setEditor('lost');
+      return;
+    }
+    try {
+      await crmService.updateLeadStage(lead.id, newStage);
+    } catch {
+      toast.error('Could not update this lead. Check your access and try again.');
+      return;
+    }
     toast.success(`Pipeline stage updated to ${newStage}`);
     loadLeadData();
   };
 
   const handleAssignChange = async (repId: string) => {
     if (!lead) return;
-    await crmService.assignLead(lead.id, repId);
+    try {
+      await crmService.assignLead(lead.id, repId === 'Unassigned' ? null : repId);
+    } catch {
+      toast.error('Could not update this lead. Check your access and try again.');
+      return;
+    }
     toast.success('Assigned sales representative updated.');
     loadLeadData();
   };
@@ -71,14 +105,18 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
     e.preventDefault();
     if (!noteText.trim() || !lead) return;
 
+    if (followUpDate && new Date(followUpDate).getTime() <= Date.now())
+      return toast.error('Choose a future date and time.');
     setSavingNote(true);
     try {
       await crmService.addLeadNote(
         lead.id,
         noteText,
-        followUpDate ? new Date(followUpDate).toISOString() : undefined
+        followUpDate ? new Date(followUpDate).toISOString() : undefined,
+        taskType,
       );
-      toast.success('Note & follow-up saved to timeline.');
+      window.dispatchEvent(new Event('crm-reminders'));
+      toast.success(followUpDate ? 'Follow-up scheduled.' : 'Note saved.');
       setNoteText('');
       setFollowUpDate('');
       loadLeadData();
@@ -89,11 +127,15 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
     }
   };
 
-  if (!lead) {
+  if (!lead || lead.id !== leadId) {
     return (
       <DashboardShell>
         <div className="flex items-center justify-center h-64">
-          <p className="text-muted-foreground text-sm">Loading lead record...</p>
+          <p className="text-muted-foreground text-sm">
+            {resolved === leadId
+              ? 'Lead unavailable. Check access or return to the pipeline.'
+              : 'Loading lead record…'}
+          </p>
         </div>
       </DashboardShell>
     );
@@ -102,11 +144,16 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
   const headerActions = (
     <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
       <Link href="/leads">
-        <Button variant="outline" size="sm" className="h-8 text-xs flex items-center gap-1.5 whitespace-nowrap">
-          <ArrowLeft className="h-3.5 w-3.5" /> <span className="hidden sm:inline">Back to Leads</span><span className="sm:hidden">Back</span>
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-8 text-xs flex items-center gap-1.5 whitespace-nowrap"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" /> <span className="hidden sm:inline">Back to Leads</span>
+          <span className="sm:hidden">Back</span>
         </Button>
       </Link>
-      {lead.stage !== 'Booked' && lead.stage !== 'Lost' && (
+      {!lead.archived_at && lead.stage !== 'Booked' && lead.stage !== 'Lost' && (
         <Button
           size="sm"
           onClick={() => setIsBookingModalOpen(true)}
@@ -126,17 +173,86 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
       actionButton={headerActions}
     >
       <div className="space-y-5 sm:space-y-6">
+        {editor && (
+          <LeadModal
+            isOpen
+            initial={lead}
+            markLost={editor === 'lost'}
+            onClose={() => setEditor(undefined)}
+            onSuccess={() => loadLeadData()}
+          />
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <Priority value={lead.priority} />
+          {lead.archived_at && <strong className="text-sm">Archived</strong>}
+          {lead.lost_reason && (
+            <p className="min-w-0 break-words text-sm text-muted-foreground">
+              Lost · {lead.lost_reason}
+            </p>
+          )}
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {!lead.archived_at && (
+              <Button size="sm" onClick={() => setEditor('edit')}>
+                Edit lead
+              </Button>
+            )}
+            {crmService.getCurrentUser()?.role === 'admin' &&
+              (confirmArchive ? (
+                <>
+                  <span className="text-xs">
+                    {lead.archived_at ? 'Return to pipeline?' : 'Move out of the active pipeline?'}
+                  </span>
+                  <Button
+                    size="sm"
+                    disabled={savingArchive}
+                    variant="outline"
+                    onClick={() => setConfirmArchive(false)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={savingArchive}
+                    onClick={async () => {
+                      setSavingArchive(true);
+                      try {
+                        await crmService.editLead(lead, {
+                          archived_at: lead.archived_at ? null : new Date().toISOString(),
+                        });
+                        setConfirmArchive(false);
+                        await loadLeadData();
+                      } catch (err) {
+                        toast.error(err instanceof Error ? err.message : 'Could not update lead.');
+                      } finally {
+                        setSavingArchive(false);
+                      }
+                    }}
+                  >
+                    Confirm
+                  </Button>
+                </>
+              ) : (
+                <Button size="sm" variant="outline" onClick={() => setConfirmArchive(true)}>
+                  {lead.archived_at ? 'Restore' : 'Archive'}
+                </Button>
+              ))}
+          </div>
+        </div>
         {/* Top Status Strip */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-4 rounded-lg bg-card border border-border shadow-2xs">
           <div className="flex items-center gap-3 flex-wrap min-w-0">
             <StageBadge stage={lead.stage} />
             <span className="text-xs text-muted-foreground">
-              Interested in <strong className="text-foreground">{lead.preferred_type || 'Any Unit'}</strong>
+              Interested in{' '}
+              <strong className="text-foreground">{lead.preferred_type || 'Any Unit'}</strong>
             </span>
           </div>
 
           <div className="text-xs text-muted-foreground truncate">
-            Lead ID: <code className="font-mono text-[11px] bg-muted px-1.5 py-0.5 rounded break-all">{lead.id}</code>
+            Lead ID:{' '}
+            <code className="font-mono text-[11px] bg-muted px-1.5 py-0.5 rounded break-all">
+              {lead.id}
+            </code>
           </div>
         </div>
 
@@ -166,12 +282,14 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
                   <div className="flex items-center gap-2 text-muted-foreground">
                     <DollarSign className="h-3.5 w-3.5 text-emerald-600" />
                     <span>
-                      Budget: <strong>${lead.budget_min.toLocaleString()}</strong> – <strong>${lead.budget_max.toLocaleString()}</strong>
+                      Budget: <strong>{formatLeadBudget(lead)}</strong>
                     </span>
                   </div>
                   <div className="flex items-center gap-2 text-muted-foreground">
                     <Building className="h-3.5 w-3.5" />
-                    <span>Preference: <strong>{lead.preferred_type || 'Open'}</strong></span>
+                    <span>
+                      Preference: <strong>{lead.preferred_type || 'Open'}</strong>
+                    </span>
                   </div>
                 </div>
 
@@ -186,7 +304,11 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
                 {/* Stage Selection */}
                 <div className="pt-3 border-t border-border/60 space-y-1.5">
                   <Label className="text-xs font-semibold text-foreground">Current Pipeline Stage</Label>
-                  <Select value={lead.stage} onValueChange={(val) => val && handleStageChange(val as LeadStage)}>
+                  <Select
+                    disabled={!!lead.archived_at}
+                    value={lead.stage}
+                    onValueChange={(val) => val && handleStageChange(val as LeadStage)}
+                  >
                     <SelectTrigger className="w-full text-xs h-8 bg-muted/30">
                       <SelectValue />
                     </SelectTrigger>
@@ -207,13 +329,18 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
                     Assigned Sales Representative
                   </Label>
                   <Select
-                    value={lead.assigned_to || ''}
+                    disabled={!!lead.archived_at || crmService.getCurrentUser()?.role !== 'admin'}
+                    value={lead.assigned_to || 'Unassigned'}
                     onValueChange={(val) => val && handleAssignChange(val)}
                   >
                     <SelectTrigger className="w-full text-xs h-8 bg-muted/30">
-                      <SelectValue placeholder="Unassigned" />
+                      <span className="truncate">
+                        {profiles.find((p) => p.id === lead.assigned_to)?.full_name ??
+                          (lead.assigned_to ? 'Assigned team member' : 'Unassigned')}
+                      </span>
                     </SelectTrigger>
-                    <SelectContent>
+                    <SelectContent alignItemWithTrigger={false}>
+                      <SelectItem value="Unassigned">Unassigned</SelectItem>
                       {profiles.map((p) => (
                         <SelectItem key={p.id} value={p.id} className="text-xs">
                           {p.full_name} ({p.role === 'admin' ? 'Admin' : 'Rep'})
@@ -228,62 +355,93 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
 
           {/* Right Column: Interaction Timeline & Notes */}
           <div className="lg:col-span-2 space-y-6">
-            {/* Add Note Card */}
-            <Card className="shadow-2xs">
-              <CardHeader className="pb-3 border-b border-border/60">
-                <CardTitle className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                  <Calendar className="h-3.5 w-3.5" />
-                  Log Note & Schedule Follow-Up
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="p-4">
-                <form onSubmit={handleAddNote} className="space-y-3">
-                  <Input
-                    required
-                    placeholder="e.g. Conducted site visit today. Client requested high floor corner unit..."
-                    value={noteText}
-                    onChange={(e) => setNoteText(e.target.value)}
-                    className="text-xs bg-muted/30"
-                  />
+            <LeadActivity lead={lead} />
+            {!lead.archived_at && (
+              <Matches
+                key={lead.id + lead.updated_at}
+                lead={lead}
+                edit={() => setEditor('edit')}
+                book={(id) => {
+                  setMatchedUnit(id);
+                  setIsBookingModalOpen(true);
+                }}
+              />
+            )}
+            {!lead.archived_at && (
+              <Card className="shadow-2xs">
+                <CardHeader className="pb-3 border-b border-border/60">
+                  <CardTitle className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                    <Calendar className="h-3.5 w-3.5" />
+                    Log Note & Schedule Follow-Up
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="p-4">
+                  <form onSubmit={handleAddNote} className="space-y-3">
+                    <Input
+                      required
+                      placeholder="e.g. Conducted site visit today. Client requested high floor corner unit..."
+                      value={noteText}
+                      onChange={(e) => setNoteText(e.target.value)}
+                      className="text-xs bg-muted/30"
+                    />
 
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-                    <div className="flex items-center gap-2">
-                      <Label htmlFor="nextFollowUp" className="text-xs font-medium text-muted-foreground flex items-center gap-1">
-                        <Clock className="h-3.5 w-3.5" />
-                        Next Follow-Up:
-                      </Label>
-                      <Input
-                        id="nextFollowUp"
-                        type="date"
-                        value={followUpDate}
-                        onChange={(e) => setFollowUpDate(e.target.value)}
-                        className="w-auto text-xs h-8 bg-muted/30"
-                      />
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          aria-label="Follow-up type"
+                          className="rounded-lg border bg-card p-2 text-xs"
+                          value={taskType}
+                          onChange={(e) => setTaskType(e.target.value)}
+                        >
+                          {['Call', 'Meeting', 'Site visit'].map((v) => (
+                            <option key={v}>{v}</option>
+                          ))}
+                        </select>
+                        <Label
+                          htmlFor="nextFollowUp"
+                          className="text-xs font-medium text-muted-foreground flex items-center gap-1"
+                        >
+                          <Clock className="h-3.5 w-3.5" />
+                          Next Follow-Up:
+                        </Label>
+                        <Input
+                          id="nextFollowUp"
+                          type="datetime-local"
+                          value={followUpDate}
+                          onChange={(e) => setFollowUpDate(e.target.value)}
+                          className="w-auto text-xs h-8 bg-muted/30"
+                        />
+                      </div>
+
+                      <Button
+                        type="submit"
+                        disabled={savingNote || !noteText.trim()}
+                        size="sm"
+                        className="h-8 text-xs font-medium flex items-center gap-1.5"
+                      >
+                        <Send className="h-3 w-3" />
+                        {savingNote ? 'Posting...' : 'Save Note'}
+                      </Button>
                     </div>
-
-                    <Button
-                      type="submit"
-                      disabled={savingNote || !noteText.trim()}
-                      size="sm"
-                      className="h-8 text-xs font-medium flex items-center gap-1.5"
-                    >
-                      <Send className="h-3 w-3" />
-                      {savingNote ? 'Posting...' : 'Save Note'}
-                    </Button>
-                  </div>
-                </form>
-              </CardContent>
-            </Card>
+                  </form>
+                </CardContent>
+              </Card>
+            )}
 
             {/* Timeline of Notes */}
             <Card className="shadow-2xs">
               <CardHeader className="pb-3 border-b border-border/60">
                 <CardTitle className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Activity Timeline ({lead.notes.length})
+                  Notes and follow-ups ({lead.notes.length}
+                  {lead.moreNotes ? '+' : ''})
                 </CardTitle>
               </CardHeader>
               <CardContent className="p-4">
-                {lead.notes.length === 0 ? (
+                {lead.notesFailed ? (
+                  <Button variant="outline" onClick={loadLeadData}>
+                    Retry loading notes
+                  </Button>
+                ) : lead.notes.length === 0 ? (
                   <p className="text-xs text-muted-foreground italic text-center py-6">
                     No notes recorded yet. Add the first sales note above!
                   </p>
@@ -308,21 +466,48 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
                             </span>
                           </div>
 
-                          <p className="text-foreground leading-relaxed">
-                            {note.note}
-                          </p>
+                          <p className="text-foreground leading-relaxed">{note.note}</p>
 
                           {note.follow_up_date && (
                             <div className="pt-1 flex items-center gap-1 text-[11px] text-amber-800 dark:text-amber-300 font-medium bg-amber-50 dark:bg-amber-950/60 px-2 py-0.5 rounded w-fit border border-amber-200 dark:border-amber-800">
                               <Calendar className="h-3 w-3 text-amber-600" />
                               <span>
-                                Scheduled Follow-up: {new Date(note.follow_up_date).toLocaleDateString()}
+                                {note.is_completed ? 'Completed · ' : ''}
+                                {note.task_type ?? 'Follow-up'} ·{' '}
+                                {new Date(note.follow_up_date).toLocaleString()}
                               </span>
                             </div>
                           )}
                         </div>
                       </div>
                     ))}
+                    {lead.moreNotes && (
+                      <Button
+                        variant="outline"
+                        disabled={loadingNotes}
+                        onClick={async () => {
+                          setLoadingNotes(true);
+                          try {
+                            const page = await crmService.leadNotes(lead.id, lead.notes.length);
+                            setLead((previous) =>
+                              previous === lead
+                                ? {
+                                    ...lead,
+                                    notes: [...lead.notes, ...page.notes],
+                                    moreNotes: page.moreNotes,
+                                  }
+                                : previous,
+                            );
+                          } catch {
+                            toast.error('Could not load older notes.');
+                          } finally {
+                            setLoadingNotes(false);
+                          }
+                        }}
+                      >
+                        Older notes
+                      </Button>
+                    )}
                   </div>
                 )}
               </CardContent>
@@ -333,7 +518,11 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
 
       <BookingModal
         isOpen={isBookingModalOpen}
-        onClose={() => setIsBookingModalOpen(false)}
+        defaultUnitId={matchedUnit}
+        onClose={() => {
+          setMatchedUnit(undefined);
+          setIsBookingModalOpen(false);
+        }}
         defaultLeadId={lead.id}
         onBookingSuccess={() => loadLeadData()}
       />

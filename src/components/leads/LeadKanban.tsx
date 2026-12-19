@@ -1,4 +1,7 @@
 'use client';
+import {Priority} from './Priority';
+
+import { formatLeadBudget } from '@/lib/lead-budget';
 
 import React, { useState } from 'react';
 import { Lead, LeadStage, LEAD_STAGES } from '@/lib/types/crm';
@@ -7,7 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Phone, Mail, DollarSign, User, ArrowRight, CheckCircle2, GripVertical } from 'lucide-react';
 import Link from 'next/link';
-import { toast } from 'sonner';
+
 
 interface LeadKanbanProps {
   leads: Lead[];
@@ -58,9 +61,7 @@ export function LeadKanban({ leads, onStageChange, onBookLead }: LeadKanbanProps
     const lead = leads.find((l) => l.id === leadId);
     if (lead && lead.stage !== targetStage) {
       onStageChange(leadId, targetStage);
-      toast.success(`Moved ${lead.first_name} ${lead.last_name} to "${targetStage}"`, {
-        duration: 3000,
-      });
+
     }
     setDraggedLeadId(null);
   };
@@ -151,6 +152,7 @@ export function LeadKanban({ leads, onStageChange, onBookLead }: LeadKanbanProps
                               {lead.first_name} {lead.last_name}
                             </Link>
                           </div>
+                          <Priority value={lead.priority}/>
                           {lead.preferred_type && (
                             <Badge
                               variant="outline"
@@ -176,8 +178,7 @@ export function LeadKanban({ leads, onStageChange, onBookLead }: LeadKanbanProps
                           <div className="flex items-center gap-1.5 text-foreground font-medium pt-1">
                             <DollarSign className="h-3 w-3 shrink-0 text-emerald-600" />
                             <span>
-                              ${(lead.budget_min / 1000).toFixed(0)}k - $
-                              {(lead.budget_max / 1000).toFixed(0)}k
+                              {formatLeadBudget(lead, true)}
                             </span>
                           </div>
                         </div>

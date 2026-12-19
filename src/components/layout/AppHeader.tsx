@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { Search, Shield, UserCheck, Menu, LogOut } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import {ReminderBell} from './ReminderBell';
 import { ThemeToggle } from './ThemeToggle';
 import { toast } from 'sonner';
 
@@ -119,6 +120,7 @@ export function AppHeader({ title, subtitle, actionButton, onMenuClick }: AppHea
           </Link>
         )}
 
+        {currentUser && <ReminderBell key={currentUser.id}/>}
         {/* Dark / Light Mode Toggle (tablet/desktop; mobile sits next to title) */}
         <div className="hidden sm:block shrink-0">
           <ThemeToggle />

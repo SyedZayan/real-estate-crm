@@ -1,11 +1,21 @@
 'use client';
 
 import React, { useState, useEffect, Suspense, useCallback } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { MediaPicker, InventoryMedia } from '@/components/properties/UnitMedia';
+import {saveWithMedia, type MediaItem} from '@/lib/unit-upload';
+import dynamic from 'next/dynamic';
+
+const SharePanel = dynamic(()=>import('@/components/properties/SharePanel'),{ssr:false});
+const Explorer = dynamic(() => import('@/components/properties/map/Explorer'), {
+  ssr: false, loading: () => <div className="h-96 animate-pulse rounded-xl bg-muted" />,
+});
+const LocationEditor = dynamic(() => import('@/components/properties/map/LocationEditor'), { ssr: false });
 import { Building, Project, ProjectStatus, PropertyUnit, UnitType } from '@/lib/types/crm';
 import { crmService } from '@/lib/crm-service';
+import { createClient } from '@/lib/supabase/client';
 import { DashboardShell } from '@/components/layout/DashboardShell';
 import { BookingModal } from '@/components/bookings/BookingModal';
+import { ListingEditor, type Rep } from '@/components/properties/ListingEditor';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
@@ -29,7 +39,6 @@ import { toast } from 'sonner';
 import {
   CheckCircle,
   XCircle,
-  Zap,
   Filter,
   BookmarkCheck,
   Layers,
@@ -38,7 +47,32 @@ import {
 } from 'lucide-react';
 
 function PropertiesContent() {
-  const searchParams = useSearchParams();
+  const [sharing,setSharing]=useState(false);
+  const [picks,pick]=useState<string[]>([]);
+  const [explore, setExplore] = useState(false);
+  const [listingId, setListingId] = useState('');
+  const [revision, setRevision] = useState(0);
+  const [reps, setReps] = useState<Rep[]>([]);
+  const [editing, setEditing] = useState<PropertyUnit>();
+  const [editableProjects, setEditableProjects] = useState(new Set<string>());
+  useEffect(() => {
+    const client = createClient();
+    if (!client) return;
+    const controller = new AbortController();
+    void client.auth.getSession().then(async ({ data }) => {
+      if (!data.session || controller.signal.aborted) return;
+      const [profile, grants] = await Promise.all([
+        client.from('profiles').select('role').eq('id', data.session.user.id).abortSignal(controller.signal).maybeSingle(),
+        client.from('map_project_access').select('project_id').eq('can_edit', true).abortSignal(controller.signal),
+      ]);
+      if (!controller.signal.aborted && profile.data?.role === 'admin') {
+        setEditableProjects(new Set(grants.data?.map(row => row.project_id)));
+        const {data} = await client.rpc('listing_reps').abortSignal(controller.signal);
+        if (data && !controller.signal.aborted) setReps(data);
+      }
+    });
+    return () => controller.abort();
+  }, []);
   const [projects, setProjects] = useState<(Project & { building_count: number; unit_count: number })[]>([]);
   const [buildings, setBuildings] = useState<Building[]>([]);
   const [units, setUnits] = useState<PropertyUnit[]>([]);
@@ -54,6 +88,9 @@ function PropertiesContent() {
   const [propertyTotalFloors, setPropertyTotalFloors] = useState('');
   const [isCreatingProperty, setIsCreatingProperty] = useState(false);
   const [isAddUnitModalOpen, setIsAddUnitModalOpen] = useState(false);
+  const [projectMedia,setProjectMedia]=useState<MediaItem[]>([]);
+  const [media,setMedia]=useState<MediaItem[]>([]);
+  const [progress,setProgress]=useState('');
   const [addProjectId, setAddProjectId] = useState('');
   const [addBuildingId, setAddBuildingId] = useState('');
   const [unitNumber, setUnitNumber] = useState('');
@@ -95,6 +132,7 @@ function PropertiesContent() {
     projectId === 'All' ? 'All Projects' : projects.find((project) => project.id === projectId)?.name || 'All Projects';
 
   const resetAddUnitForm = () => {
+    setMedia([]);
     setUnitNumber('');
     setUnitType('2BHK');
     setUnitFloor('');
@@ -103,6 +141,7 @@ function PropertiesContent() {
   };
 
   const resetAddPropertyForm = () => {
+    setProjectMedia([]);
     setPropertyName('');
     setPropertyLocation('');
     setPropertyCity('');
@@ -128,14 +167,16 @@ function PropertiesContent() {
 
     setIsCreatingProperty(true);
     try {
-      await crmService.createProject({
+      const created=await saveWithMedia(projectMedia, [], crmService.getCurrentUser().id, setProgress, files=>crmService.createProject({
+        media:files,
         name: propertyName.trim(),
         location: propertyLocation.trim(),
         city: propertyCity.trim(),
         status: propertyStatus,
         buildingName: propertyBuildingName.trim(),
         totalFloors,
-      });
+      }));
+      if(createClient()) setEditableProjects(previous=>new Set([...previous,created.id]));
       toast.success('Property added successfully.');
       setIsAddPropertyModalOpen(false);
       resetAddPropertyForm();
@@ -149,8 +190,8 @@ function PropertiesContent() {
   };
 
   const openAddUnitModal = () => {
-    const initialProjectId = selectedProjectId !== 'All' ? selectedProjectId : projects[0]?.id || '';
-    const firstBuilding = buildings.find((building) => building.project_id === initialProjectId) || buildings[0];
+    const initialProjectId = editableProjects.has(selectedProjectId) ? selectedProjectId : projects.find(p=>editableProjects.has(p.id))?.id || projects[0]?.id || '';
+    const firstBuilding = buildings.find((building) => building.project_id === initialProjectId);
     setAddProjectId(initialProjectId || firstBuilding?.project_id || '');
     setAddBuildingId(firstBuilding?.id || '');
     resetAddUnitForm();
@@ -162,7 +203,7 @@ function PropertiesContent() {
     setAddBuildingId(buildings.find((building) => building.project_id === projectId)?.id || '');
   };
 
-  const handleCreateUnit = async (event: React.FormEvent) => {
+  const handleCreateUnit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const floor = Number(unitFloor);
     const area = Number(unitArea);
@@ -174,16 +215,19 @@ function PropertiesContent() {
     }
 
     setIsCreatingUnit(true);
+    const locate = editableProjects.has(addProjectId) && new FormData(event.currentTarget).has('locate');
     try {
-      await crmService.createUnit({
+      const created = await saveWithMedia(media, [], addProjectId, setProgress, files => crmService.createUnit({
+        media: files,
         building_id: addBuildingId,
         unit_number: unitNumber.trim(),
         type: unitType,
         floor,
         area_sqft: area,
         price,
-      });
+      }));
       toast.success('Unit added successfully.');
+      if (locate) setEditing(created);
       setIsAddUnitModalOpen(false);
       resetAddUnitForm();
       await loadProperties();
@@ -202,6 +246,7 @@ function PropertiesContent() {
   const inventoryActions = (
     <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap w-full sm:w-auto">
       <Button
+        disabled={!!createClient() && !editableProjects.size}
         onClick={() => {
           resetAddPropertyForm();
           setIsAddPropertyModalOpen(true);
@@ -214,6 +259,7 @@ function PropertiesContent() {
         Add Property
       </Button>
       <Button
+        disabled={!!createClient() && !editableProjects.size}
         onClick={openAddUnitModal}
         size="sm"
         className="h-9 rounded-full bg-primary text-primary-foreground px-4 font-semibold text-xs flex-1 sm:flex-none items-center justify-center gap-1.5 shadow-2xs flex whitespace-nowrap"
@@ -239,9 +285,23 @@ function PropertiesContent() {
               Browse projects, towers, floor inventory, and unit reservation status.
             </p>
           </div>
-          {inventoryActions}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" className="rounded-full" onClick={() => setExplore(!explore)}>
+              {explore ? <Layers /> : <MapPin />} {explore ? 'Inventory' : 'Map view'}
+            </Button>
+            {!explore&&<Button variant="outline" className="rounded-full" onClick={()=>setSharing(true)}>Client links {picks.length>0&&'('+picks.length+')'}</Button>}
+            {!explore && inventoryActions}
+          </div>
         </div>
 
+        {sharing&&<SharePanel ids={picks} clear={()=>pick([])} close={()=>setSharing(false)}/>}
+        {listingId && <ListingEditor id={listingId} close={() => setListingId('')}
+          saved={() => { setListingId(''); setRevision(v => v + 1); void loadProperties(); }}
+          locate={unit => { setListingId(''); setEditing(unit); }} />}
+        {editing && <LocationEditor unit={editing} close={() => {
+          setEditing(undefined); setRevision(v => v + 1); void loadProperties();
+        }} />}
+        {explore ? <Explorer edit={setListingId} editable={editableProjects} revision={revision} /> : <>
         {/* Master Projects Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
           {projects.map((proj) => {
@@ -256,6 +316,8 @@ function PropertiesContent() {
                     : 'border-border/70 bg-card hover:border-foreground/20 hover:shadow-2xs'
                 }`}
               >
+                {proj.featured_image==='/karachi-demo.webp'&&<div className="mb-3 h-28 rounded-xl bg-cover bg-center" style={{backgroundImage:'url(/karachi-demo.webp)'}}/>}
+                {proj.media_cover && <div className="mb-3"><InventoryMedia id={proj.id} cover={proj.media_cover} title={proj.name} project/></div>}
                 <div className="flex items-start justify-between">
                   <div>
                     <h3 className="font-semibold text-sm text-foreground group-hover:text-primary transition">
@@ -381,19 +443,22 @@ function PropertiesContent() {
                   }`}
                 >
                   <CardContent className="p-4 space-y-3">
+                    {unit.media_cover && <InventoryMedia id={unit.id} cover={unit.media_cover} title={unit.listing_name || unit.unit_number} />}
+                    {!unit.media_cover&&unit.building?.project?.featured_image==='/karachi-demo.webp'&&<div className="h-32 rounded-xl bg-cover bg-center" role="img" aria-label="Illustrative Karachi property" style={{backgroundImage:'url(/karachi-demo.webp)'}}/>}
+                    {!isBooked&&<label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-muted-foreground"><input className="size-4 accent-primary" type="checkbox" checked={picks.includes(unit.id)} disabled={picks.length>=10&&!picks.includes(unit.id)} onChange={e=>pick(e.target.checked?[...picks,unit.id]:picks.filter(id=>id!==unit.id))}/>Include in client shortlist</label>}
                     {/* Unit Header */}
                     <div className="flex items-start justify-between">
                       <div>
                         <div className="flex items-center gap-1.5">
                           <h4 className="font-bold text-sm text-foreground">
-                            {unit.unit_number}
+                            {unit.listing_name || unit.unit_number}
                           </h4>
                           <span className="text-[11px] text-muted-foreground">
                             • Flr {unit.floor}
                           </span>
                         </div>
                         <p className="text-[11px] text-muted-foreground truncate max-w-[170px]">
-                          {unit.building?.name || 'Main Tower'}
+                          {unit.listing_name && unit.unit_number + ' · '}{unit.building?.name || 'Main Tower'}
                         </p>
                       </div>
 
@@ -417,6 +482,14 @@ function PropertiesContent() {
                       </Badge>
                     </div>
 
+                    {editableProjects.has(unit.building?.project_id ?? '') && (
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="truncate text-muted-foreground">
+                          {unit.assigned_to ? (reps.find(r => r.rep_id === unit.assigned_to)?.rep_name ?? 'Assigned') : 'Unassigned'}
+                        </span>
+                        <Button size="sm" variant="outline" onClick={() => setListingId(unit.id)}>Edit listing</Button>
+                      </div>
+                    )}
                     {/* Unit Specs */}
                     <div className="grid grid-cols-2 gap-2 text-xs py-2 px-2.5 rounded-md bg-muted/40 border border-border/50">
                       <div>
@@ -436,10 +509,16 @@ function PropertiesContent() {
                           Price
                         </span>
                         <span className="text-sm font-bold text-foreground">
-                          ${unit.price.toLocaleString()}
+                          {unit.unit_locations?.currency ?? 'USD'} {unit.price.toLocaleString()}
                         </span>
                       </div>
 
+                      {editableProjects.has(unit.building?.project_id ?? '') && (
+                        <Button size="icon-sm" variant="outline" title="Edit map listing"
+                          aria-label={'Edit map listing for ' + unit.unit_number} onClick={() => setEditing(unit)}>
+                          <MapPin />
+                        </Button>
+                      )}
                       {isBooked ? (
                         <span className="text-[11px] text-muted-foreground font-medium italic">
                           Locked
@@ -461,6 +540,7 @@ function PropertiesContent() {
             })
           )}
         </div>
+        </>}
       </div>
 
       {/* Booking Modal */}
@@ -474,7 +554,7 @@ function PropertiesContent() {
         onBookingSuccess={() => loadProperties()}
       />
 
-      <Dialog open={isAddPropertyModalOpen} onOpenChange={(open) => !open && setIsAddPropertyModalOpen(false)}>
+      <Dialog open={isAddPropertyModalOpen} onOpenChange={(open) => !open && !isCreatingProperty && setIsAddPropertyModalOpen(false)}>
         <DialogContent className="sm:max-w-[560px] w-[calc(100vw-2rem)] max-h-[90dvh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle>Add Property</DialogTitle>
@@ -483,7 +563,8 @@ function PropertiesContent() {
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleCreateProperty} className="space-y-4">
+          <form onSubmit={handleCreateProperty} className="min-w-0 space-y-4">
+            <fieldset disabled={isCreatingProperty} className="min-w-0 space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="propertyName" className="text-xs">Property Name</Label>
@@ -566,6 +647,8 @@ function PropertiesContent() {
               </div>
             </div>
 
+            <MediaPicker items={projectMedia} change={setProjectMedia} busy={isCreatingProperty} progress={progress}/>
+            </fieldset>
             <DialogFooter className="pt-4">
               <Button
                 type="button"
@@ -583,7 +666,7 @@ function PropertiesContent() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={isAddUnitModalOpen} onOpenChange={(open) => !open && setIsAddUnitModalOpen(false)}>
+      <Dialog open={isAddUnitModalOpen} onOpenChange={(open) => !open && !isCreatingUnit && setIsAddUnitModalOpen(false)}>
         <DialogContent className="sm:max-w-[560px] w-[calc(100vw-2rem)] max-h-[90dvh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle>Add Property Unit</DialogTitle>
@@ -592,7 +675,13 @@ function PropertiesContent() {
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleCreateUnit} className="space-y-4">
+          <form onSubmit={handleCreateUnit} className="min-w-0 space-y-4">
+            <fieldset disabled={isCreatingUnit} className="min-w-0 space-y-4">
+            {editableProjects.has(addProjectId) && (
+              <label className="flex items-center gap-2 text-xs">
+                <input type="checkbox" name="locate" /> Set map location after adding this unit
+              </label>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs">Project</Label>
@@ -601,7 +690,7 @@ function PropertiesContent() {
                     <span className="truncate text-left">{getProjectName(addProjectId)}</span>
                   </SelectTrigger>
                   <SelectContent>
-                    {projects.map((project) => (
+                    {projects.filter(p=>!createClient() || editableProjects.has(p.id)).map((project) => (
                       <SelectItem key={project.id} value={project.id}>
                         {project.name}
                       </SelectItem>
@@ -699,6 +788,8 @@ function PropertiesContent() {
               </div>
             </div>
 
+            <MediaPicker items={media} change={setMedia} busy={isCreatingUnit} progress={progress}/>
+            </fieldset>
             <DialogFooter className="pt-4">
               <Button
                 type="button"

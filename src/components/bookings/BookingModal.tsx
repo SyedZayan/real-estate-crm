@@ -1,6 +1,8 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import {formatLeadBudget} from '@/lib/lead-budget';
+import { money } from '@/lib/booking-report';
+import React, { useState, useEffect } from 'react';
 import { PropertyUnit, Lead } from '@/lib/types/crm';
 import { crmService } from '@/lib/crm-service';
 import {
@@ -14,12 +16,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-} from '@/components/ui/select';
+import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select';
 import { toast } from 'sonner';
 import { AlertCircle, CheckCircle, ShieldAlert, BookmarkCheck, Building2, User } from 'lucide-react';
 
@@ -31,7 +28,11 @@ interface BookingModalProps {
   onBookingSuccess?: () => void;
 }
 
-export function BookingModal({
+export function BookingModal(props: BookingModalProps) {
+  return props.isOpen ? <BookingForm {...props} /> : null;
+}
+
+function BookingForm({
   isOpen,
   onClose,
   defaultLeadId,
@@ -42,50 +43,38 @@ export function BookingModal({
   const [availableUnits, setAvailableUnits] = useState<PropertyUnit[]>([]);
   const [selectedLeadId, setSelectedLeadId] = useState<string>(defaultLeadId || '');
   const [selectedUnitId, setSelectedUnitId] = useState<string>(defaultUnitId || '');
-  const [bookingAmount, setBookingAmount] = useState<string>('25000');
-  const [notes, setNotes] = useState<string>('Initial deposit paid. Ready for agreement signing.');
+  const [bookingAmount, setBookingAmount] = useState<string>('');
+  const [notes, setNotes] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const [conflictError, setConflictError] = useState<string | null>(null);
 
-  const loadData = useCallback(async () => {
-    const allLeads = await crmService.getLeads();
-    // Exclude leads that are already booked or lost, unless it is defaultLeadId
-    const eligibleLeads = allLeads.filter(
-      (l) => l.stage !== 'Booked' && l.stage !== 'Lost' || l.id === defaultLeadId
-    );
-    setConflictError(null);
-    setLeads(eligibleLeads);
-
-    const units = await crmService.getUnits({ status: 'Available' });
-    setAvailableUnits(units);
-
-    if (defaultLeadId) setSelectedLeadId(defaultLeadId);
-    else if (eligibleLeads.length > 0 && !selectedLeadId) setSelectedLeadId(eligibleLeads[0].id);
-
-    if (defaultUnitId) {
-      setSelectedUnitId(defaultUnitId);
-      // Auto compute token (e.g. 5% of price)
-      const u = units.find((item) => item.id === defaultUnitId);
-      if (u) setBookingAmount(Math.round(u.price * 0.05).toString());
-    } else if (units.length > 0 && !selectedUnitId) {
-      setSelectedUnitId(units[0].id);
-      setBookingAmount(Math.round(units[0].price * 0.05).toString());
-    }
-  }, [defaultLeadId, defaultUnitId, selectedLeadId, selectedUnitId]);
-
   useEffect(() => {
-    if (isOpen) {
-      void Promise.resolve().then(loadData);
-    }
-  }, [isOpen, loadData]);
+    if (!isOpen) return;
+    let active = true;
+    Promise.all([crmService.getLeads(), crmService.getUnits({ status: 'Available' })]).then(
+      ([allLeads, units]) => {
+        if (!active) return;
+        const eligible = allLeads.filter(
+          (l) => (l.stage !== 'Booked' && l.stage !== 'Lost') || l.id === defaultLeadId,
+        );
+        setLeads(eligible);
+        setAvailableUnits(units);
+        setSelectedLeadId(defaultLeadId ?? '');
+        setSelectedUnitId(defaultUnitId ?? '');
+        setConflictError(null);
+        setNotes('');
+        setBookingAmount('');
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [isOpen, defaultLeadId, defaultUnitId]);
 
   const handleUnitChange = (unitId: string) => {
     setSelectedUnitId(unitId);
+    setBookingAmount('');
     setConflictError(null);
-    const u = availableUnits.find((item) => item.id === unitId);
-    if (u) {
-      setBookingAmount(Math.round(u.price * 0.05).toString());
-    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -96,8 +85,12 @@ export function BookingModal({
     }
 
     const amountNum = parseFloat(bookingAmount);
-    if (isNaN(amountNum) || amountNum <= 0) {
-      toast.error('Please enter a valid positive booking amount.');
+    if (!currentUnit || !currentLead) {
+      toast.error('Choose an available unit and an accessible lead.');
+      return;
+    }
+    if (!Number.isFinite(amountNum) || amountNum <= 0 || amountNum > currentUnit.price) {
+      toast.error('Enter a positive token within the unit price.');
       return;
     }
 
@@ -146,14 +139,14 @@ export function BookingModal({
     return [
       `${unit.unit_number} (${unit.type})`,
       locationLabel,
-      `$${unit.price.toLocaleString()}`,
+      money(unit.price, unit.unit_locations?.currency),
     ]
       .filter(Boolean)
       .join(' - ');
   };
 
   return (
-    <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
+    <Dialog open={isOpen} onOpenChange={(open) => !open && !loading && onClose()}>
       <DialogContent className="sm:max-w-[540px] w-[calc(100vw-2rem)] max-h-[90dvh] overflow-y-auto p-4 sm:p-6 bg-card text-card-foreground border-border">
         <DialogHeader>
           <div className="flex items-center gap-2">
@@ -178,7 +171,8 @@ export function BookingModal({
               <h4 className="font-semibold">Unit Unavailable</h4>
               <p className="text-xs text-rose-700 dark:text-rose-300 mt-1">{conflictError}</p>
               <p className="text-[11px] text-rose-600 dark:text-rose-400 mt-1">
-                This unit was recently reserved by another consultant. Please select an available unit below.
+                This unit was recently reserved by another consultant. Please select an available unit
+                below.
               </p>
             </div>
           </div>
@@ -192,12 +186,12 @@ export function BookingModal({
               Select Customer / Lead
             </Label>
             <Select value={selectedLeadId} onValueChange={(val) => val && setSelectedLeadId(val)}>
-              <SelectTrigger className="w-full bg-muted/50">
+              <SelectTrigger className="w-full min-w-0 bg-muted/50">
                 <span className="truncate text-left">
                   {currentLead ? getLeadLabel(currentLead) : 'Choose a lead...'}
                 </span>
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent alignItemWithTrigger={false}>
                 {leads.map((l) => (
                   <SelectItem key={l.id} value={l.id}>
                     {getLeadLabel(l)}
@@ -207,8 +201,12 @@ export function BookingModal({
             </Select>
             {currentLead && (
               <div className="text-[11px] text-muted-foreground flex items-center justify-between px-1">
-                <span>Budget: ${currentLead.budget_min.toLocaleString()} - ${currentLead.budget_max.toLocaleString()}</span>
-                <span>Current Stage: <strong>{currentLead.stage}</strong></span>
+                <span>
+                  Budget {formatLeadBudget(currentLead)}
+                </span>
+                <span>
+                  Current Stage: <strong>{currentLead.stage}</strong>
+                </span>
               </div>
             )}
           </div>
@@ -220,12 +218,12 @@ export function BookingModal({
               Select Available Unit
             </Label>
             <Select value={selectedUnitId} onValueChange={(val) => val && handleUnitChange(val)}>
-              <SelectTrigger className="w-full bg-muted/50">
+              <SelectTrigger className="w-full min-w-0 bg-muted/50">
                 <span className="truncate text-left">
                   {currentUnit ? getUnitLabel(currentUnit) : 'Choose an available unit...'}
                 </span>
               </SelectTrigger>
-              <SelectContent className="max-h-60">
+              <SelectContent alignItemWithTrigger={false} className="max-h-60">
                 {availableUnits.map((u) => (
                   <SelectItem key={u.id} value={u.id}>
                     {getUnitLabel(u)} [{u.area_sqft} sqft, Flr {u.floor}]
@@ -237,11 +235,15 @@ export function BookingModal({
               <div className="p-3 bg-muted/50 rounded-lg border border-border/80 text-xs space-y-1">
                 <div className="flex justify-between font-medium text-foreground">
                   <span>Unit Price:</span>
-                  <span className="text-sm font-bold text-indigo-600">${currentUnit.price.toLocaleString()}</span>
+                  <span className="text-sm font-bold text-indigo-600">
+                    {money(currentUnit.price, currentUnit.unit_locations?.currency)}
+                  </span>
                 </div>
                 <div className="flex justify-between text-muted-foreground text-[11px]">
                   <span>Layout & Floor:</span>
-                  <span>{currentUnit.type} • Floor {currentUnit.floor} ({currentUnit.area_sqft} sqft)</span>
+                  <span>
+                    {currentUnit.type} • Floor {currentUnit.floor} ({currentUnit.area_sqft} sqft)
+                  </span>
                 </div>
               </div>
             )}
@@ -250,12 +252,14 @@ export function BookingModal({
           {/* Token Amount */}
           <div className="space-y-1.5">
             <Label htmlFor="tokenAmount" className="text-xs font-semibold text-foreground">
-              Booking Token / Advance Amount ($)
+              Booking token ({currentUnit?.unit_locations?.currency ?? 'USD'})
             </Label>
             <Input
               id="tokenAmount"
               type="number"
-              min="1"
+              min="0.01"
+              max={currentUnit?.price}
+              step="0.01"
               value={bookingAmount}
               onChange={(e) => setBookingAmount(e.target.value)}
               placeholder="e.g. 25000"
@@ -285,7 +289,7 @@ export function BookingModal({
             </Button>
             <Button
               type="submit"
-              disabled={loading || !selectedUnitId || !selectedLeadId}
+              disabled={loading || !currentLead || !currentUnit}
               className="bg-primary hover:bg-primary/90 text-primary-foreground flex items-center gap-2"
             >
               {loading ? 'Confirming Booking...' : 'Confirm & Reserve Unit'}

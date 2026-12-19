@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useEffect, useTransition } from 'react';
+import Link from 'next/link';
+import React, { useState, useEffect } from 'react';
 import { Lead, LeadStage, Profile } from '@/lib/types/crm';
 import { crmService } from '@/lib/crm-service';
 import { DashboardShell } from '@/components/layout/DashboardShell';
@@ -10,20 +11,8 @@ import { LeadModal } from '@/components/leads/LeadModal';
 import { BookingModal } from '@/components/bookings/BookingModal';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import {
-  Search,
-  Plus,
-  LayoutGrid,
-  List,
-  Filter,
-} from 'lucide-react';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Search, Plus, LayoutGrid, List, Filter } from 'lucide-react';
 import { toast } from 'sonner';
 
 export default function LeadsPage() {
@@ -39,40 +28,97 @@ export default function LeadsPage() {
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
   const [activeLeadForBooking, setActiveLeadForBooking] = useState<Lead | null>(null);
 
-  const [, startTransition] = useTransition();
-
+  const [lost, setLost] = useState<Lead>();
+  const [priority, setPriority] = useState('');
+  const [archived, setArchived] = useState(false);
+  const [revision, loadLeads] = React.useReducer((n) => n + 1, 0);
+  const [more, setMore] = useState(false);
+  const [busy, setBusy] = useState(true);
+  const [failure, setFailure] = useState('');
+  const [term, setTerm] = useState('');
+  const request = React.useRef<AbortController | null>(null);
   useEffect(() => {
-    loadLeads();
-    crmService.getAllProfiles().then((p) => setProfiles(p));
-
-    const handleUserChange = () => {
+    const timer = setTimeout(() => setTerm(search.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+  useEffect(() => {
+    const team = () => {
+      void crmService.getAllProfiles().then(setProfiles);
+    };
+    team();
+    const reset = () => {
+      team();
       loadLeads();
-      crmService.getAllProfiles().then((p) => setProfiles(p));
     };
-    window.addEventListener('crm-user-changed', handleUserChange);
-    window.addEventListener('crm-data-reset', handleUserChange);
+    window.addEventListener('crm-user-changed', reset);
+    window.addEventListener('crm-data-reset', reset);
     return () => {
-      window.removeEventListener('crm-user-changed', handleUserChange);
-      window.removeEventListener('crm-data-reset', handleUserChange);
+      window.removeEventListener('crm-user-changed', reset);
+      window.removeEventListener('crm-data-reset', reset);
     };
-  }, [stageFilter, assignedFilter, search]);
-
-  const loadLeads = async () => {
-    startTransition(async () => {
-      const data = await crmService.getLeads({
-        stage: stageFilter as LeadStage | 'All',
-        assignedTo: assignedFilter,
-        search,
-      });
-      setLeads(data);
-    });
-  };
+  }, []);
+  const fetchPage = React.useCallback(
+    async (offset = 0) => {
+      request.current?.abort();
+      const controller = new AbortController();
+      request.current = controller;
+      setBusy(true);
+      setFailure('');
+      if (!offset) setLeads([]);
+      try {
+        const batch = await crmService.getLeads({
+          stage: stageFilter as LeadStage | 'All',
+          assignedTo: assignedFilter,
+          search: term,
+          priority,
+          archived,
+          offset,
+          limit: 61,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        setMore(batch.length > 60);
+        setLeads((prev) =>
+          offset
+            ? [...new Map([...prev, ...batch.slice(0, 60)].map((l) => [l.id, l])).values()]
+            : batch.slice(0, 60),
+        );
+      } catch (err) {
+        if (!controller.signal.aborted)
+          setFailure(err instanceof Error ? err.message : 'Could not load leads.');
+      } finally {
+        if (!controller.signal.aborted) setBusy(false);
+      }
+    },
+    [stageFilter, assignedFilter, term, priority, archived],
+  );
+  useEffect(() => {
+    const timer = setTimeout(() => void fetchPage(), 0);
+    return () => {
+      clearTimeout(timer);
+      request.current?.abort();
+    };
+  }, [fetchPage, revision]);
 
   const handleStageChange = async (leadId: string, newStage: LeadStage) => {
-    await crmService.updateLeadStage(leadId, newStage);
+    if (newStage === 'Lost') {
+      setLost(leads.find((l) => l.id === leadId));
+      return;
+    }
+    try {
+      await crmService.updateLeadStage(leadId, newStage);
+    } catch {
+      toast.error('Could not update this lead. Check your access and try again.');
+      return;
+    }
     toast.success(`Lead stage updated to ${newStage}`);
     loadLeads();
   };
+
+  const visibleLeads = leads.map((lead) => ({
+    ...lead,
+    assigned_profile: profiles.find((p) => p.id === lead.assigned_to) ?? lead.assigned_profile,
+  }));
 
   const handleOpenBooking = (lead: Lead) => {
     setActiveLeadForBooking(lead);
@@ -127,7 +173,7 @@ export default function LeadsPage() {
     >
       <div className="space-y-5 sm:space-y-6">
         {/* Page Title & Main Actions Row */}
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-col gap-4 xl:flex-row xl:items-center lg:justify-between">
           <div className="min-w-0">
             <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
               Lead Management
@@ -178,7 +224,9 @@ export default function LeadsPage() {
             {/* Assigned Agent Filter */}
             <Select value={assignedFilter} onValueChange={(val) => val && setAssignedFilter(val)}>
               <SelectTrigger className="flex-1 sm:flex-none sm:w-[150px] text-xs h-9 bg-muted/30 min-w-0">
-                <SelectValue placeholder="All Agents" />
+                <span className="truncate">
+                  {profiles.find((p) => p.id === assignedFilter)?.full_name ?? 'All agents'}
+                </span>
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="All">All Sales Reps</SelectItem>
@@ -192,22 +240,89 @@ export default function LeadsPage() {
           </div>
         </div>
 
-        {/* View Content (Kanban or Table) */}
-        {viewMode === 'kanban' ? (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="flex gap-1 rounded-xl border bg-card p-1">
+            {['', 'Hot', 'Warm', 'Cold'].map((v) => (
+              <button
+                key={v}
+                type="button"
+                aria-pressed={priority === v}
+                onClick={() => setPriority(v)}
+                className="rounded-lg px-3 py-2 font-medium aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+              >
+                {v || 'All priorities'}
+              </button>
+            ))}
+          </div>
+          <Button
+            variant={archived ? 'default' : 'outline'}
+            size="sm"
+            aria-pressed={archived}
+            onClick={() => setArchived(!archived)}
+          >
+            {archived ? 'Back to pipeline' : 'Archived'}
+          </Button>
+          <span className="ml-auto text-muted-foreground" role="status">
+            {busy ? 'Loading…' : leads.length + ' shown'}
+          </span>
+        </div>
+        {failure ? (
+          <div role="alert">
+            {failure}{' '}
+            <Button variant="outline" onClick={() => loadLeads()}>
+              Retry
+            </Button>
+          </div>
+        ) : busy && !leads.length ? null : archived ? (
+          <div className="divide-y rounded-xl border bg-card">
+            {visibleLeads.map((l) => (
+              <Link
+                className="flex flex-wrap justify-between gap-2 p-4 text-sm hover:bg-muted"
+                key={l.id}
+                href={'/leads/' + l.id}
+              >
+                <strong>
+                  {l.first_name} {l.last_name}
+                </strong>
+                <span>Archived {new Date(l.archived_at!).toLocaleDateString()} · View record</span>
+              </Link>
+            ))}
+            {!leads.length && <p className="p-6 text-sm">No archived leads match these filters.</p>}
+          </div>
+        ) : viewMode === 'kanban' ? (
           <LeadKanban
-            leads={leads}
+            leads={visibleLeads}
             onStageChange={handleStageChange}
             onBookLead={handleOpenBooking}
           />
         ) : (
           <LeadTable
-            leads={leads}
+            leads={visibleLeads}
             onStageChange={handleStageChange}
             onBookLead={handleOpenBooking}
           />
         )}
       </div>
 
+      {more && !failure && (
+        <Button
+          className="mx-auto mt-4 flex"
+          variant="outline"
+          disabled={busy}
+          onClick={() => fetchPage(leads.length)}
+        >
+          Load more leads
+        </Button>
+      )}
+      {lost && (
+        <LeadModal
+          isOpen
+          initial={lost}
+          markLost
+          onClose={() => setLost(undefined)}
+          onSuccess={() => loadLeads()}
+        />
+      )}
       {/* Modals */}
       <LeadModal
         isOpen={isLeadModalOpen}

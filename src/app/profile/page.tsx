@@ -2,7 +2,9 @@
 
 import React, { useState, useEffect } from 'react';
 import { crmService } from '@/lib/crm-service';
-import { Profile, Lead, Booking, UserRole } from '@/lib/types/crm';
+import { createClient } from '@/lib/supabase/client';
+import Link from 'next/link';
+import { Profile, UserRole } from '@/lib/types/crm';
 import { DashboardShell } from '@/components/layout/DashboardShell';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -23,7 +25,6 @@ import {
   Users,
   UserCheck,
   Clock,
-  ShieldAlert,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -43,39 +44,37 @@ export default function ProfilePage() {
   const [avatarUrl, setAvatarUrl] = useState('');
   const [customAvatarInput, setCustomAvatarInput] = useState('');
   const [saving, setSaving] = useState(false);
-  const [stats, setStats] = useState({ assignedLeads: 0, closedBookings: 0 });
+  const [stats, setStats] = useState({ assignedLeads: 0, closedBookings: 0 as number | null });
   const [allProfiles, setAllProfiles] = useState<Profile[]>([]);
   const [updatingRoleUserId, setUpdatingRoleUserId] = useState<string | null>(null);
-
-  useEffect(() => {
-    loadUser();
-
-    const handleUserChange = () => loadUser();
-    window.addEventListener('crm-user-changed', handleUserChange);
-    return () => window.removeEventListener('crm-user-changed', handleUserChange);
-  }, []);
 
   const loadUser = async () => {
     const user = crmService.getCurrentUser();
     setCurrentUser(user);
     setFullName(user.full_name);
     setEmail(user.email);
-    setPhone(user.phone || '+1 (555) 782-9901');
+    setPhone(user.phone || '');
     setAvatarUrl(user.avatar_url || '');
 
     // Compute user stats
     const allLeads = await crmService.getLeads();
-    const allBookings = await crmService.getBookings();
+    const closedBookings = await crmService.confirmedBy(user.id);
     setStats({
       assignedLeads: allLeads.filter((l) => l.assigned_to === user.id).length,
-      closedBookings: allBookings.filter((b) => b.booked_by === user.id).length,
+      closedBookings,
     });
 
-    if (user.role === 'admin') {
+    if (user.role === 'admin' && !createClient()) {
       const profiles = await crmService.getAllProfiles();
       setAllProfiles(profiles);
     }
   };
+
+  useEffect(() => {
+    void Promise.resolve().then(loadUser);
+    window.addEventListener('crm-user-changed', loadUser);
+    return () => window.removeEventListener('crm-user-changed', loadUser);
+  }, []);
 
   const handleRoleChange = async (targetUserId: string, newRole: UserRole) => {
     try {
@@ -104,7 +103,7 @@ export default function ProfilePage() {
     try {
       const updated = await crmService.updateProfile(currentUser.id, {
         full_name: fullName.trim(),
-        email: email.trim(),
+        ...(!createClient() && { email: email.trim() }),
         phone: phone.trim(),
         avatar_url: avatarUrl || null,
       });
@@ -264,6 +263,7 @@ export default function ProfilePage() {
                     type="email"
                     required
                     value={email}
+                    readOnly={!!createClient()}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="sarah@realstate.com"
                     className="text-xs bg-muted/30"
@@ -336,8 +336,8 @@ export default function ProfilePage() {
               </CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-bold text-emerald-600">{stats.closedBookings} Units</div>
-              <p className="text-[11px] text-muted-foreground mt-0.5">Closed transactions</p>
+              <div className="text-2xl font-bold text-emerald-600">{stats.closedBookings ?? '—'} Units</div>
+              <p className="text-[11px] text-muted-foreground mt-0.5">Confirmed bookings you can access</p>
             </CardContent>
           </Card>
 
@@ -357,7 +357,13 @@ export default function ProfilePage() {
         </div>
 
         {/* Admin Team & Role Approvals Section */}
-        {currentUser.role === 'admin' && (
+        {currentUser.role === 'admin' && createClient() && (
+          <Link href="/team" className="flex items-center gap-3 rounded-xl border bg-card p-5 text-sm font-semibold hover:bg-muted">
+            <Users className="size-5 text-primary" /> Team Management
+            <span className="ml-auto text-xs text-muted-foreground">Manage access and listings →</span>
+          </Link>
+        )}
+        {currentUser.role === 'admin' && !createClient() && (
           <Card className="shadow-2xs border-border/80">
             <CardHeader className="pb-3 border-b border-border/60">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">

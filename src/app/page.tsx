@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { DashboardMetrics, LEAD_STAGES, LeadStage } from '@/lib/types/crm';
 import { crmService } from '@/lib/crm-service';
 import { DashboardShell } from '@/components/layout/DashboardShell';
+import { money } from '@/lib/booking-report';
 import { BookingModal } from '@/components/bookings/BookingModal';
 import { LeadModal } from '@/components/leads/LeadModal';
 import { StageBadge } from '@/components/leads/StageBadge';
@@ -40,14 +41,20 @@ const STAGE_CONFIG: Record<
 };
 
 export default function DashboardPage() {
+  const [failed,setFailed] = useState(false);
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
   const [isLeadModalOpen, setIsLeadModalOpen] = useState(false);
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
   const [selectedPipelineStage, setSelectedPipelineStage] = useState<LeadStage>('New');
 
   const loadDashboard = useCallback(async () => {
-    const data = await crmService.getDashboardMetrics();
-    setMetrics(data);
+    setFailed(false);
+    try {
+      setMetrics(await crmService.getDashboardMetrics());
+    } catch {
+      setMetrics(null);
+      setFailed(true);
+    }
   }, []);
 
   useEffect(() => {
@@ -66,7 +73,10 @@ export default function DashboardPage() {
     return (
       <DashboardShell>
         <div className="flex items-center justify-center h-64">
-          <p className="text-muted-foreground text-sm">Loading dashboard analytics...</p>
+          {failed ? <div role="alert" className="space-y-3 text-center text-sm">
+            <p>Dashboard unavailable. Check your connection and reporting access.</p>
+            <Button variant="outline" onClick={loadDashboard}>Retry</Button>
+          </div> : <p className="text-muted-foreground text-sm">Loading dashboard analytics...</p>}
         </div>
       </DashboardShell>
     );
@@ -82,13 +92,13 @@ export default function DashboardPage() {
     metrics.totalLeads > 0 ? (selectedStageCount / metrics.totalLeads) * 100 : 0;
   const peakStageCount = Math.max(...LEAD_STAGES.map((stage) => metrics.leadsByStage[stage] || 0), 1);
 
-  let accumulatedPercentage = 0;
-  const pieSlices = LEAD_STAGES.map((stage) => {
+  const pieSlices = LEAD_STAGES.map((stage, index) => {
+    const preceding = LEAD_STAGES.slice(0, index)
+      .reduce((sum, key) => sum + (metrics.leadsByStage[key] || 0), 0);
     const count = metrics.leadsByStage[stage] || 0;
     const percentage = metrics.totalLeads > 0 ? (count / metrics.totalLeads) * 100 : 0;
     const strokeDasharray = `${(percentage / 100) * 238.76} 238.76`;
-    const strokeDashoffset = -((accumulatedPercentage / 100) * 238.76);
-    accumulatedPercentage += percentage;
+    const strokeDashoffset = metrics.totalLeads ? -(preceding / metrics.totalLeads) * 238.76 : 0;
     return {
       stage,
       count,
@@ -105,11 +115,24 @@ export default function DashboardPage() {
       subtitle="Your deals, perfectly organized."
     >
       <div className="space-y-5 sm:space-y-7">
+        {metrics.reportingSetupRequired && (
+          <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 text-sm">
+            <div>
+              <p className="font-semibold">Booking reports are awaiting setup</p>
+              <p className="text-muted-foreground">
+                {currentUser?.role === 'admin'
+                  ? 'Run migration 010 in Supabase, then refresh reports.'
+                  : 'Your administrator needs to finish booking report setup.'}
+              </p>
+            </div>
+            <Button variant="outline" size="sm" onClick={loadDashboard}>Refresh reports</Button>
+          </div>
+        )}
         {/* Page Title & Main Actions Row */}
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0">
             <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
-              Welcome back, {currentUser.full_name.split(' ')[0]}
+              Welcome back{currentUser?.full_name ? ', ' + currentUser.full_name.split(' ')[0] : ''}
             </h2>
             <p className="text-xs text-muted-foreground mt-0.5">
               Here is what is happening across your property inventory and sales pipeline today.
@@ -142,7 +165,7 @@ export default function DashboardPage() {
           <Card className="shadow-xs border-border/80 bg-card hover:border-primary/40 transition-colors">
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
               <CardTitle className="text-xs font-semibold uppercase tracking-wider text-foreground/80">
-                Total Closed Revenue
+                Confirmed booking tokens
               </CardTitle>
               <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary/10 text-primary">
                 <DollarSign className="h-4 w-4" />
@@ -150,7 +173,10 @@ export default function DashboardPage() {
             </CardHeader>
             <CardContent>
               <div className="text-2xl font-bold tracking-tight text-foreground">
-                ${(metrics.totalRevenue / 1000).toFixed(0)}k
+                {metrics.bookingTotals.length ? metrics.bookingTotals.map(t => (
+                  <div className="break-words text-xl tabular-nums" key={t.currency}>{money(t.tokens,t.currency)}</div>
+                )) : '—'}
+                {metrics.bookingTotals.some(t=>t.estimated) && <p className="text-xs font-normal text-muted-foreground">Includes inferred currencies for older bookings.</p>}
               </div>
               <p className="text-xs text-muted-foreground mt-1 flex items-center gap-1 font-medium">
                 <span className="text-emerald-600 dark:text-emerald-400 font-semibold inline-flex items-center">
@@ -196,7 +222,7 @@ export default function DashboardPage() {
                 {metrics.availableUnits} Units
               </div>
               <p className="text-xs text-muted-foreground mt-1 font-medium">
-                {metrics.bookedUnits} units under confirmed booking
+                {metrics.bookedUnits} units marked booked
               </p>
             </CardContent>
           </Card>
@@ -213,7 +239,7 @@ export default function DashboardPage() {
             </CardHeader>
             <CardContent>
               <div className="text-2xl font-bold tracking-tight text-foreground">
-                {metrics.followUpsToday} Due
+                {metrics.followUpsUnavailable ? 'Unavailable' : metrics.followUpsToday + ' Due'}
               </div>
               <p className="text-xs text-muted-foreground font-medium mt-1">
                 Requires sales representative action
@@ -478,7 +504,9 @@ export default function DashboardPage() {
                 </Link>
               </CardHeader>
               <CardContent className="flex-1 pt-1">
-                {metrics.recentBookings.length === 0 ? (
+                {metrics.recentUnavailable ? (
+                  <p className="p-5 text-center text-xs text-muted-foreground">Booking history unavailable.</p>
+                ) : metrics.recentBookings.length === 0 ? (
                   <p className="text-xs text-muted-foreground italic py-6 text-center">
                     No confirmed bookings yet.
                   </p>
@@ -505,10 +533,10 @@ export default function DashboardPage() {
 
                         <div className="text-right shrink-0">
                           <div className="text-xs font-bold text-foreground">
-                            +${b.unit?.price.toLocaleString() || '—'}
+                            {b.estimated ? '≈ ' : ''}{money(b.reserved_price ?? b.unit?.price ?? 0,b.currency)}
                           </div>
                           <span className="text-[10px] text-emerald-600 font-medium">
-                            Token: ${b.booking_amount.toLocaleString()}
+                            Token {money(b.booking_amount,b.currency)}
                           </span>
                         </div>
                       </div>
@@ -526,18 +554,20 @@ export default function DashboardPage() {
             <div>
               <CardTitle className="text-sm font-semibold text-foreground flex items-center gap-2">
                 <Calendar className="h-4 w-4 text-amber-600" />
-                Scheduled Client Follow-Ups
+                <Link href="/follow-ups" className="hover:underline">Scheduled Client Follow-Ups →</Link>
               </CardTitle>
               <CardDescription className="text-xs">
                 Appointments, follow-up calls, and site visits scheduled by sales employees.
               </CardDescription>
             </div>
             <Badge variant="outline" className="text-xs border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
-              {metrics.upcomingFollowUps.length} Pending Actions
+              {metrics.followUpsUnavailable ? 'Unavailable' : metrics.upcomingFollowUps.length + ' Pending Actions'}
             </Badge>
           </CardHeader>
           <CardContent className="p-0">
-            {metrics.upcomingFollowUps.length === 0 ? (
+            {metrics.followUpsUnavailable ? (
+              <p className="p-5 text-center text-xs text-muted-foreground">Follow-ups unavailable.</p>
+            ) : metrics.upcomingFollowUps.length === 0 ? (
               <p className="p-6 text-xs text-muted-foreground italic text-center">
                 No upcoming follow-ups scheduled.
               </p>
@@ -567,7 +597,7 @@ export default function DashboardPage() {
 
                     <div className="flex items-center gap-3 shrink-0">
                       <span className="text-[11px] font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 px-2 py-0.5 rounded border border-amber-200 dark:border-amber-800">
-                        Due: {item.follow_up_date ? new Date(item.follow_up_date).toLocaleDateString() : 'Today'}
+                        Due: {item.follow_up_date ? new Date(item.follow_up_date).toLocaleString() : 'Today'}
                       </span>
                       {item.lead && (
                         <Link href={`/leads/${item.lead.id}`}>

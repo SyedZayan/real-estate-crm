@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { Lead, LeadStage, LeadSource, LEAD_STAGES, Profile } from '@/lib/types/crm';
+import { useEffect, useState } from 'react';
+import { Lead, LeadPriority, LeadStage, LeadSource, LEAD_STAGES, Profile } from '@/lib/types/crm';
 import { crmService } from '@/lib/crm-service';
 import {
   Dialog,
@@ -9,269 +9,355 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
-  DialogFooter,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select';
 import { toast } from 'sonner';
-import { UserPlus, UserCheck } from 'lucide-react';
+import { UserPlus } from 'lucide-react';
 
 interface LeadModalProps {
+  initial?: Lead;
+  markLost?: boolean;
   isOpen: boolean;
   onClose: () => void;
   onSuccess?: (lead: Lead) => void;
 }
 
-export function LeadModal({ isOpen, onClose, onSuccess }: LeadModalProps) {
-  const [firstName, setFirstName] = useState('');
-  const [lastName, setLastName] = useState('');
-  const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
-  const [budgetMin, setBudgetMin] = useState('300000');
-  const [budgetMax, setBudgetMax] = useState('600000');
-  const [preferredType, setPreferredType] = useState('2BHK');
-  const [source, setSource] = useState<LeadSource>('Website');
-  const [stage, setStage] = useState<LeadStage>('New');
-  const [assignedTo, setAssignedTo] = useState<string>('');
+const sources: LeadSource[] = [
+  'Website',
+  'Walk-in',
+  'Referral',
+  'Social Media',
+  'Real Estate Portal',
+  'Cold Call',
+];
+const types = ['Studio', '1BHK', '2BHK', '3BHK', '4BHK', 'Penthouse', 'Villa'];
+
+function Choice({
+  label,
+  value,
+  options,
+  change,
+  disabled = false,
+}: {
+  label: string;
+  value: string;
+  options: (string | Profile)[];
+  change: (value: string) => void;
+  disabled?: boolean;
+}) {
+  const items = options.map((p) =>
+    typeof p === 'string' ? { value: p, label: p } : { value: p.id, label: p.full_name },
+  );
+  const id = 'lead-' + label.replaceAll(' ', '-');
+  return (
+    <div className="min-w-0 space-y-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      <Select items={items} value={value} disabled={disabled} onValueChange={(v) => v && change(v)}>
+        <SelectTrigger id={id} className="w-full min-w-0 bg-background px-3 data-[size=default]:h-9">
+          <span className="min-w-0 flex-1 truncate text-left">
+            {items.find((i) => i.value === value)?.label}
+          </span>
+        </SelectTrigger>
+        <SelectContent
+          align="start"
+          alignItemWithTrigger={false}
+          className="min-w-0 rounded-xl shadow-lg"
+        >
+          {items.map((i) => (
+            <SelectItem
+              key={i.value}
+              value={i.value}
+              className="min-h-9 rounded-lg px-3 pr-8 text-sm data-highlighted:bg-primary/10 [&>span]:min-w-0 [&>span]:shrink"
+            >
+              <span className="whitespace-normal wrap-anywhere">{i.label}</span>
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+
+function Field({
+  name,
+  label,
+  type = 'text',
+  placeholder,
+  required = false,
+  initial,
+}: {
+  name: string;
+  label: string;
+  type?: string;
+  placeholder?: string;
+  required?: boolean;
+  initial?: string | number | null;
+}) {
+  return (
+    <div className="min-w-0 space-y-1.5">
+      <Label htmlFor={'lead-' + name}>
+        {label}
+        {required && (
+          <span aria-hidden className="text-primary">
+            *
+          </span>
+        )}
+      </Label>
+      <Input
+        className="h-9 w-full min-w-0 bg-background"
+        defaultValue={initial ?? ''}
+        id={'lead-' + name}
+        name={name}
+        type={type}
+        required={required}
+        placeholder={placeholder}
+        {...(type === 'number' ? { min: 0, max: 999999999999.99, step: 0.01 } : {})}
+      />
+    </div>
+  );
+}
+
+export function LeadModal(props: LeadModalProps) {
+  return props.isOpen ? <LeadForm {...props} /> : null;
+}
+
+function LeadForm({ onClose, onSuccess, initial, markLost }: LeadModalProps) {
+  const user = crmService.getCurrentUser();
+  const admin = user.role === 'admin';
   const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [loading, setLoading] = useState(false);
-
+  const [assigned, setAssigned] = useState(initial ? (initial.assigned_to ?? 'Unassigned') : user.id);
+  const [source, setSource] = useState<LeadSource>(initial?.source ?? 'Website');
+  const [stage, setStage] = useState<LeadStage>(markLost ? 'Lost' : (initial?.stage ?? 'New'));
+  const [property, setProperty] = useState(initial?.preferred_type ?? 'No preference');
+  const [currency, setCurrency] = useState(initial?.budget_currency ?? 'USD');
+  const [purpose, setPurpose] = useState(initial?.purpose ?? 'Any');
+  const [priority, setPriority] = useState<LeadPriority>(initial?.priority ?? 'Warm');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
   useEffect(() => {
-    if (isOpen) {
-      crmService.getAllProfiles().then((allProfiles) => {
-        setProfiles(allProfiles);
-        const defaultRep = allProfiles.find((p) => p.role === 'sales_rep') || allProfiles[0];
-        if (defaultRep) setAssignedTo(defaultRep.id);
-      });
-    }
-  }, [isOpen]);
+    if (admin)
+      crmService
+        .getAllProfiles()
+        .then(setProfiles)
+        .catch(() => setError('Team unavailable. You can still assign this lead to yourself.'));
+  }, [admin]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!firstName || !lastName || !phone) {
-      toast.error('First name, last name, and phone are required.');
-      return;
-    }
-
-    setLoading(true);
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const form = new FormData(event.currentTarget);
+    const read = (key: string) => String(form.get(key) ?? '').trim();
+    if (!read('first') || !read('last') || !read('phone'))
+      return setError('Enter a first name, last name and phone number.');
+    if (read('max') && Number(read('max')) < Number(read('min')))
+      return setError('Maximum budget must be at least the minimum.');
+    if (stage === 'Lost' && !read('reason')) return setError('Enter the reason this lead was lost.');
+    setBusy(true);
+    setError('');
+    let lead: Lead;
     try {
-      const created = await crmService.createLead({
-        first_name: firstName,
-        last_name: lastName,
-        email: email || null,
-        phone,
-        budget_min: parseFloat(budgetMin) || 0,
-        budget_max: parseFloat(budgetMax) || 0,
-        preferred_type: preferredType,
+      const fields = {
+        first_name: read('first'),
+        last_name: read('last'),
+        phone: read('phone'),
+        email: read('email') || null,
+        budget_min: Number(read('min')),
+        budget_max: Number(read('max')),
+        preferred_type: property === 'No preference' ? null : property,
         source,
         stage,
-        assigned_to: assignedTo || null,
-      });
-
-      toast.success(`Lead ${created.first_name} ${created.last_name} created successfully!`);
-      // Reset form
-      setFirstName('');
-      setLastName('');
-      setEmail('');
-      setPhone('');
-      if (onSuccess) onSuccess(created);
-      onClose();
-    } catch {
-      toast.error('Failed to create lead.');
-    } finally {
-      setLoading(false);
+        ...(initial?.budget_currency ||
+        currency !== 'USD' ||
+        purpose !== 'Any' ||
+        ['city', 'locality', 'beds', 'baths', 'area'].some((k) => read(k))
+          ? {
+              budget_currency: currency,
+              desired_city: read('city') || null,
+              locality: read('locality') || null,
+              purpose: purpose === 'Any' ? null : purpose,
+              min_beds: read('beds') ? Number(read('beds')) : null,
+              min_baths: read('baths') ? Number(read('baths')) : null,
+              min_area: read('area') ? Number(read('area')) : null,
+            }
+          : {}),
+        priority,
+        lost_reason: stage === 'Lost' ? read('reason') : null,
+        assigned_to: assigned === 'Unassigned' ? null : assigned,
+      };
+      lead = initial ? await crmService.editLead(initial, fields) : await crmService.createLead(fields);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save lead.');
+      setBusy(false);
+      return;
     }
-  };
+    toast.success(initial ? 'Lead updated' : 'Lead created');
+    onClose();
+    onSuccess?.(lead);
+  }
 
   return (
-    <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-[560px] w-[calc(100vw-2rem)] max-h-[90dvh] overflow-y-auto p-4 sm:p-6 bg-card text-card-foreground border-border">
-        <DialogHeader>
-          <div className="flex items-center gap-2">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300">
-              <UserPlus className="h-5 w-5" />
-            </div>
-            <div>
-              <DialogTitle className="text-xl font-bold text-foreground">Add New Lead</DialogTitle>
-              <DialogDescription className="text-xs text-muted-foreground">
-                Register a prospective property buyer into the sales pipeline.
-              </DialogDescription>
-            </div>
-          </div>
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) onClose();
+      }}
+    >
+      <DialogContent
+        showCloseButton={!busy}
+        className="flex max-h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] min-w-0 max-w-[640px] flex-col gap-0 overflow-hidden rounded-2xl bg-card p-0 sm:max-w-[640px] sm:p-0"
+      >
+        <DialogHeader className="shrink-0 gap-1 border-b px-4 py-3 pr-10 text-left sm:px-6 sm:py-4">
+          <DialogTitle className="flex items-center gap-2 text-lg font-semibold">
+            <UserPlus className="size-5 text-primary" />
+            {initial ? 'Edit lead' : 'Add new lead'}
+          </DialogTitle>
+          <DialogDescription className="text-xs">Fields marked * are required.</DialogDescription>
         </DialogHeader>
-
-        <form onSubmit={handleSubmit} className="space-y-4 pt-2">
-          {/* Name Row */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <Label htmlFor="firstName" className="text-xs font-semibold text-foreground">
-                First Name *
-              </Label>
-              <Input
-                id="firstName"
-                required
-                value={firstName}
-                onChange={(e) => setFirstName(e.target.value)}
-                placeholder="e.g. Jonathan"
-              />
+        <form onSubmit={submit} className="flex min-h-0 min-w-0 flex-col">
+          <div className="min-h-0 space-y-4 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
+            <div className="grid grid-cols-2 gap-3">
+              <Field initial={initial?.first_name} name="first" label="First name" required />
+              <Field initial={initial?.last_name} name="last" label="Last name" required />
             </div>
-            <div className="space-y-1">
-              <Label htmlFor="lastName" className="text-xs font-semibold text-foreground">
-                Last Name *
-              </Label>
-              <Input
-                id="lastName"
-                required
-                value={lastName}
-                onChange={(e) => setLastName(e.target.value)}
-                placeholder="e.g. Reynolds"
-              />
-            </div>
-          </div>
-
-          {/* Contact Row */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <Label htmlFor="phone" className="text-xs font-semibold text-foreground">
-                Phone Number *
-              </Label>
-              <Input
-                id="phone"
-                required
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="+1 (555) 000-0000"
-              />
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor="email" className="text-xs font-semibold text-foreground">
-                Email Address
-              </Label>
-              <Input
-                id="email"
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field initial={initial?.phone} name="phone" label="Phone" type="tel" required />
+              <Field
+                initial={initial?.email}
+                name="email"
+                label="Email"
                 type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="client@domain.com"
+                placeholder="Optional"
               />
             </div>
-          </div>
-
-          {/* Budget Range */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <Label htmlFor="budgetMin" className="text-xs font-semibold text-foreground">
-                Min Budget ($)
-              </Label>
-              <Input
-                id="budgetMin"
+            <div className="grid grid-cols-2 gap-3 border-t pt-4">
+              <Choice
+                label="Currency"
+                value={currency}
+                options={['USD', 'PKR', 'AED', 'GBP', 'EUR']}
+                change={setCurrency}
+              />
+              <Choice
+                label="Purpose"
+                value={purpose}
+                options={['Any', 'Sale', 'Rent']}
+                change={setPurpose}
+              />
+              <Field
+                initial={initial?.budget_min || ''}
+                name="min"
+                label="Min budget"
                 type="number"
-                value={budgetMin}
-                onChange={(e) => setBudgetMin(e.target.value)}
+                placeholder="No minimum"
               />
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor="budgetMax" className="text-xs font-semibold text-foreground">
-                Max Budget ($)
-              </Label>
-              <Input
-                id="budgetMax"
+              <Field
+                initial={initial?.budget_max || ''}
+                name="max"
+                label="Max budget"
                 type="number"
-                value={budgetMax}
-                onChange={(e) => setBudgetMax(e.target.value)}
+                placeholder="No maximum"
               />
             </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Choice
+                label="Property type"
+                value={property}
+                options={['No preference', ...types]}
+                change={setProperty}
+              />
+              <Choice
+                label="Lead source"
+                value={source}
+                options={sources}
+                change={(v) => setSource(v as LeadSource)}
+              />
+              <Choice
+                label="Pipeline stage"
+                value={stage}
+                options={LEAD_STAGES}
+                change={(v) => setStage(v as LeadStage)}
+              />
+              <Choice
+                label="Assigned to"
+                value={assigned}
+                options={[
+                  user,
+                  ...profiles.filter((p) => p.role === 'sales_rep' && p.id !== user.id),
+                  ...(initial?.assigned_to &&
+                  initial.assigned_to !== user.id &&
+                  !profiles.some((p) => p.id === initial.assigned_to)
+                    ? [{ ...user, id: initial.assigned_to, full_name: 'Current owner' }]
+                    : []),
+                  'Unassigned',
+                ]}
+                disabled={!admin}
+                change={setAssigned}
+              />
+              <Choice
+                label="Priority"
+                value={priority}
+                options={['Hot', 'Warm', 'Cold']}
+                change={(v) => setPriority(v as LeadPriority)}
+              />
+              <Field
+                name="city"
+                label="Preferred city"
+                initial={initial?.desired_city}
+                placeholder="Any city"
+              />
+              <Field
+                name="locality"
+                label="Preferred locality"
+                initial={initial?.locality}
+                placeholder="Any locality"
+              />
+              {stage === 'Lost' && (
+                <Field
+                  name="reason"
+                  label="Lost reason"
+                  required
+                  initial={initial?.lost_reason}
+                  placeholder="Why did the client decline?"
+                />
+              )}
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {(['beds', 'baths', 'area'] as const).map((name, i) => (
+                <label className="min-w-0 text-xs font-medium" key={name}>
+                  {['Min beds', 'Min baths', 'Min sqft'][i]}
+                  <Input
+                    className="mt-1"
+                    name={name}
+                    type="number"
+                    min={i === 2 ? 1 : 0}
+                    max={i === 2 ? 100000000 : 100}
+                    step={1}
+                    defaultValue={
+                      initial?.[('min_' + name) as 'min_area' | 'min_baths' | 'min_beds'] ?? ''
+                    }
+                    placeholder="Any"
+                  />
+                </label>
+              ))}
+            </div>
           </div>
-
-          {/* Preferences & Source */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <Label className="text-xs font-semibold text-foreground">Preferred Unit Type</Label>
-              <Select value={preferredType} onValueChange={(val) => val && setPreferredType(val)}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="1BHK">1BHK</SelectItem>
-                  <SelectItem value="2BHK">2BHK</SelectItem>
-                  <SelectItem value="3BHK">3BHK</SelectItem>
-                  <SelectItem value="4BHK">4BHK</SelectItem>
-                  <SelectItem value="Penthouse">Penthouse</SelectItem>
-                  <SelectItem value="Villa">Villa</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs font-semibold text-foreground">Lead Source</Label>
-              <Select value={source} onValueChange={(val) => val && setSource(val as LeadSource)}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="Website">Website</SelectItem>
-                  <SelectItem value="Walk-in">Walk-in</SelectItem>
-                  <SelectItem value="Referral">Referral</SelectItem>
-                  <SelectItem value="Social Media">Social Media</SelectItem>
-                  <SelectItem value="Real Estate Portal">Real Estate Portal</SelectItem>
-                  <SelectItem value="Cold Call">Cold Call</SelectItem>
-                </SelectContent>
-              </Select>
+          <div className="shrink-0 border-t bg-muted/30 px-4 py-3 sm:px-6">
+            {error && (
+              <p role="alert" className="mb-2 text-sm text-destructive">
+                {error}
+              </p>
+            )}
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={busy}>
+                {busy ? 'Saving…' : initial ? 'Save changes' : 'Create lead'}
+              </Button>
             </div>
           </div>
-
-          {/* Stage & Sales Assignment */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <Label className="text-xs font-semibold text-foreground">Pipeline Stage</Label>
-              <Select value={stage} onValueChange={(val) => val && setStage(val as LeadStage)}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {LEAD_STAGES.map((st) => (
-                    <SelectItem key={st} value={st}>
-                      {st}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs font-semibold text-foreground flex items-center gap-1">
-                <UserCheck className="h-3.5 w-3.5 text-muted-foreground" />
-                Assign Sales Rep
-              </Label>
-              <Select value={assignedTo} onValueChange={(val) => val && setAssignedTo(val)}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Select sales rep..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {profiles.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>
-                      {p.full_name} ({p.role === 'admin' ? 'Admin' : 'Rep'})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
-          <DialogFooter className="pt-4 border-t border-border">
-            <Button type="button" variant="outline" onClick={onClose} disabled={loading}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={loading} className="bg-indigo-600 hover:bg-indigo-700 text-white">
-              {loading ? 'Creating...' : 'Save Lead'}
-            </Button>
-          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
