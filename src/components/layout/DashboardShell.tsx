@@ -1,5 +1,7 @@
 'use client';
 
+import dynamic from 'next/dynamic';
+import { Sparkles } from 'lucide-react';
 import React from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { crmService } from '@/lib/crm-service';
@@ -13,6 +15,8 @@ interface DashboardShellProps {
   actionButton?: React.ReactNode;
 }
 
+const Assistant=dynamic(()=>import('@/components/nestai/Assistant'),{ssr:false});
+
 export function DashboardShell({
   children,
   title,
@@ -20,8 +24,8 @@ export function DashboardShell({
   actionButton,
 }: DashboardShellProps) {
   const [sidebarOpen, setSidebarOpen] = React.useState(false);
-  const [isCheckingAuth, setIsCheckingAuth] = React.useState(true);
-  const [userRole, setUserRole] = React.useState<string | null>(null);
+  const [userRole, setUserRole] = React.useState(() => crmService.getCurrentUser()?.role ?? null);
+  const [assistant,showAssistant]=React.useState(false);
   const pathname = usePathname();
   const router = useRouter();
 
@@ -31,10 +35,6 @@ export function DashboardShell({
       router.replace('/login');
       return;
     }
-    const current = crmService.getCurrentUser();
-    setUserRole(current?.role || null);
-    setIsCheckingAuth(false);
-
     const handleUserChanged = () => {
       const u = crmService.getCurrentUser();
       setUserRole(u?.role || null);
@@ -45,7 +45,7 @@ export function DashboardShell({
 
   // Auto-close the mobile drawer whenever the route changes
   React.useEffect(() => {
-    setSidebarOpen(false);
+    queueMicrotask(() => setSidebarOpen(false));
   }, [pathname]);
 
   // Prevent background scrolling while the mobile drawer is open
@@ -58,7 +58,7 @@ export function DashboardShell({
     };
   }, [sidebarOpen]);
 
-  if (isCheckingAuth) {
+  if (!userRole) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
         <div className="flex flex-col items-center gap-3">
@@ -70,7 +70,7 @@ export function DashboardShell({
   }
 
   // If user registered but has not been assigned a role by the administrator yet
-  if (userRole === 'pending') {
+  if (userRole === 'pending' || userRole === 'inactive' || (pathname === '/team' && userRole !== 'admin')) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background p-4 sm:p-6">
         <div className="w-full max-w-md p-6 sm:p-8 rounded-3xl border border-border/80 bg-card shadow-lg text-center space-y-5">
@@ -78,13 +78,17 @@ export function DashboardShell({
             <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
           </div>
           <div className="space-y-2">
-            <h2 className="text-xl font-bold tracking-tight text-foreground">Access Pending Approval</h2>
+            <h2 className="text-xl font-bold tracking-tight text-foreground">
+              {userRole === 'pending' ? 'Awaiting approval' : userRole === 'inactive' ? 'Account deactivated' : 'Director access required'}
+            </h2>
             <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
-              Your account has been registered successfully. An Administrator must assign your role (Sales Representative or Director) before you can access the CRM workspace.
+              {userRole === 'pending' ? 'Verify your email and ask your sales director to approve your account.' : userRole === 'inactive' ? 'Contact your sales director to restore workspace access.' : 'Only sales directors can manage team members.'}
             </p>
           </div>
           <div className="p-3 rounded-xl bg-muted/60 border border-border/60 text-xs text-muted-foreground">
-            Please contact your Sales Director or system admin to activate your permissions.
+            <button type="button" onClick={() => window.location.replace('/')} className="font-semibold text-primary">
+              {userRole === 'sales_rep' ? 'Return to overview' : 'Check access again'}
+            </button>
           </div>
           <div className="pt-2">
             <button
@@ -129,6 +133,12 @@ export function DashboardShell({
         <main className="flex-1 px-4 py-4 sm:px-6 sm:py-6 lg:px-8 lg:py-8 max-w-7xl w-full mx-auto space-y-6 overflow-x-clip">
           {children}
         </main>
+        <button type="button" aria-label="Open NestAI" onClick={()=>showAssistant(true)}
+          className="fixed bottom-5 right-5 z-30 flex items-center gap-2 rounded-full bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground shadow-lg ring-1 ring-white/20 hover:bg-primary/90">
+          <Sparkles size={18}/><span className="hidden sm:inline">NestAI</span>
+        </button>
+        {assistant&&<Assistant key={pathname} close={()=>showAssistant(false)} current={pathname.match(/^\/leads\/([\da-f-]{36})$/i)?.[1]}/>}
+
       </div>
     </div>
   );

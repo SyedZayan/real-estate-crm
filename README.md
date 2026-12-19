@@ -1,5 +1,7 @@
 # NestCRM — Enterprise Real Estate CRM
 
+[Database structure and backend guide](BACKEND.md)
+
 > **“Close more. Manage less. Your deals, perfectly organized.”**
 
 An enterprise Real Estate CRM engineered for sales teams to manage prospective buyers through a structured 7-stage pipeline, navigate hierarchical property inventories (**Developments → Towers → Units**), and execute conflict-free unit bookings with **Role-Based Access Control (Director vs. Sales Representative)**.

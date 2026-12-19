@@ -76,6 +76,7 @@ function saveAccounts(accounts: SharedAccount[]): void {
 
 // GET /api/users: list all users
 export async function GET() {
+  if (process.env.NEXT_PUBLIC_SUPABASE_URL && (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY)) return new NextResponse(null, { status: 404 });
   const accounts = getAccounts();
   const safeAccounts = accounts.map(({ password, ...rest }) => rest);
   return NextResponse.json({ users: safeAccounts });
@@ -83,6 +84,7 @@ export async function GET() {
 
 // POST /api/users: handles register, login validation, and role update
 export async function POST(req: NextRequest) {
+  if (process.env.NEXT_PUBLIC_SUPABASE_URL && (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY)) return new NextResponse(null, { status: 404 });
   try {
     const body = await req.json();
     const { action } = body;

@@ -4,6 +4,9 @@ import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
+  CalendarClock,
+  CalendarDays,
+  Wallet,
   Building2,
   Users,
   LayoutDashboard,
@@ -18,6 +21,7 @@ import {
   FolderSync,
 } from 'lucide-react';
 import { crmService } from '@/lib/crm-service';
+import { createClient } from '@/lib/supabase/client';
 import { Profile } from '@/lib/types/crm';
 import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
@@ -71,9 +75,13 @@ export function AppSidebar({ open = false, onClose }: AppSidebarProps) {
 
   const navItems = [
     { href: '/', label: 'Overview', icon: LayoutDashboard },
+    { href: '/follow-ups', label: 'Follow-ups', icon: CalendarClock },
+    ...(createClient() ? [{ href: '/visits', label: 'Site Visits', icon: CalendarDays }] : []),
     { href: '/leads', label: 'Leads & Pipeline', icon: Users, badge: '7 Stages' },
     { href: '/properties', label: 'Inventory & Units', icon: Building2 },
     { href: '/bookings', label: 'Bookings Log', icon: CheckCircle2 },
+    ...(createClient() ? [{ href: '/payments', label: 'Payments', icon: Wallet }] : []),
+    ...(currentUser?.role === 'admin' && createClient() ? [{ href: '/team', label: 'Team Management', icon: UserCheck }] : []),
     { href: '/profile', label: 'Profile & Settings', icon: User },
   ];
 
@@ -116,6 +124,7 @@ export function AppSidebar({ open = false, onClose }: AppSidebarProps) {
                 <Link
                   key={item.href}
                   href={item.href}
+                  prefetch={item.href === '/visits' || item.href === '/payments' ? false : null}
                   onClick={onClose}
                   className={`flex items-center justify-between px-3.5 py-2.5 text-sm font-medium rounded-xl transition-all ${
                     isActive
@@ -140,8 +149,7 @@ export function AppSidebar({ open = false, onClose }: AppSidebarProps) {
           </nav>
         </div>
 
-        {/* Workspace Quick Actions */}
-        <div>
+        {!createClient() && <div>
           <div className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
             Workspace Tools
           </div>
@@ -157,7 +165,7 @@ export function AppSidebar({ open = false, onClose }: AppSidebarProps) {
               </div>
             </button>
           </div>
-        </div>
+        </div>}
 
         <Separator />
 

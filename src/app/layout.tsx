@@ -3,6 +3,7 @@ import localFont from 'next/font/local';
 import './globals.css';
 import { Toaster } from '@/components/ui/sonner';
 import { ThemeProvider } from '@/components/theme-provider';
+import { SessionGate } from '@/components/layout/SessionGate';
 
 // Self-hosted Poppins (no Google Fonts network call at runtime —
 // works offline in dev and production behind proxies/firewalls).
@@ -42,7 +43,7 @@ export default function RootLayout({
     <html lang="en" className={`${poppins.variable} ${poppins.className} h-full antialiased`} suppressHydrationWarning>
       <body className={`min-h-full flex flex-col bg-background text-foreground ${poppins.className}`}>
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
-          {children}
+          <SessionGate>{children}</SessionGate>
           <Toaster richColors position="top-right" />
         </ThemeProvider>
       </body>

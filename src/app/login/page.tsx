@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { crmService } from '@/lib/crm-service';
+import { registrationDefaults } from '@/lib/registration-link';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -50,6 +51,16 @@ export default function LoginPage() {
     // If already logged in, redirect to dashboard
     if (crmService.isAuthenticated()) {
       router.replace('/');
+    } else if (new URLSearchParams(window.location.search).get('mode') === 'signup') {
+      const defaults = registrationDefaults(window.location.hash);
+      queueMicrotask(() => {
+        setMode('signup');
+        if (defaults) {
+          setSignUpFullName(defaults.name);
+          setSignUpEmail(defaults.email);
+          window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+        }
+      });
     }
   }, [router]);
 
