@@ -82,7 +82,7 @@ export function AccessDialog({
         </DialogHeader>
         {!person.verified && (
           <p className="rounded-lg bg-muted p-3 text-sm">
-            Waiting for email verification. Refresh the team once the member confirms their address.
+            Use Invite with this email to issue a verification link. Refresh the team after the recipient sets their password.
           </p>
         )}
         {!deactivate && (

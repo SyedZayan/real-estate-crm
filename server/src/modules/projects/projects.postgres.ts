@@ -28,7 +28,7 @@ export class PostgresProjectsRepository implements ProjectsRepository {
   async listProjects(userId: string, _role: UserRole): Promise<ProjectRecord[]> {
     const { rows } = await this.pool.query<ProjectRecord>(
       `SELECT p.id, p.name, p.city, p.location, p.status, p.description,
-              p.featured_image, COALESCE(pm.media, '[]'::jsonb) AS media,
+              p.featured_image, COALESCE(pm.media, '{}'::text[]) AS media,
               p.created_at::text, p.updated_at::text
        FROM public.projects p
        JOIN public.map_project_access a ON a.project_id = p.id AND a.user_id = $1
@@ -110,7 +110,7 @@ export class PostgresProjectsRepository implements ProjectsRepository {
     const { rows } = await this.pool.query<UnitRecord>(
       `SELECT u.id, u.building_id, u.unit_number, u.listing_name, u.type, u.floor,
               u.area_sqft::float8, u.price::float8, u.status, u.assigned_to,
-              COALESCE(u.media, '[]'::jsonb) AS media,
+              COALESCE(u.media, '{}'::text[]) AS media,
               u.created_at::text, u.updated_at::text
        FROM public.units u
        JOIN public.buildings b ON b.id = u.building_id
@@ -127,7 +127,7 @@ export class PostgresProjectsRepository implements ProjectsRepository {
     const { rows } = await this.pool.query<UnitRecord & { project_id: string }>(
       `SELECT u.id, u.building_id, u.unit_number, u.listing_name, u.type, u.floor,
               u.area_sqft::float8, u.price::float8, u.status, u.assigned_to,
-              COALESCE(u.media, '[]'::jsonb) AS media,
+              COALESCE(u.media, '{}'::text[]) AS media,
               u.created_at::text, u.updated_at::text, b.project_id
        FROM public.units u
        JOIN public.buildings b ON b.id = u.building_id
@@ -154,7 +154,7 @@ export class PostgresProjectsRepository implements ProjectsRepository {
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'Available', $9)
          RETURNING id, building_id, unit_number, listing_name, type, floor,
                    area_sqft::float8, price::float8, status, assigned_to,
-                   COALESCE(media, '[]'::jsonb) AS media,
+                   COALESCE(media, '{}'::text[]) AS media,
                    created_at::text, updated_at::text`,
         [
           randomUUID(),
@@ -196,7 +196,7 @@ export class PostgresProjectsRepository implements ProjectsRepository {
        WHERE id = $1 AND updated_at = $2::timestamptz
        RETURNING id, building_id, unit_number, listing_name, type, floor,
                  area_sqft::float8, price::float8, status, assigned_to,
-                 COALESCE(media, '[]'::jsonb) AS media,
+                 COALESCE(media, '{}'::text[]) AS media,
                  created_at::text, updated_at::text`,
       [
         unitId,
@@ -221,13 +221,13 @@ export class PostgresProjectsRepository implements ProjectsRepository {
   ): Promise<UnitRecord | 'CONFLICT' | null> {
     const { rows } = await this.pool.query<UnitRecord>(
       `UPDATE public.units
-       SET media = $3::jsonb, updated_at = now()
+       SET media = $3::text[], updated_at = now()
        WHERE id = $1 AND updated_at = $2::timestamptz
        RETURNING id, building_id, unit_number, listing_name, type, floor,
                  area_sqft::float8, price::float8, status, assigned_to,
-                 COALESCE(media, '[]'::jsonb) AS media,
+                 COALESCE(media, '{}'::text[]) AS media,
                  created_at::text, updated_at::text`,
-      [unitId, expectedUpdatedAt, JSON.stringify(media)],
+      [unitId, expectedUpdatedAt, media],
     );
     if (rows[0]) return rows[0];
     const exists = await this.pool.query(`SELECT 1 FROM public.units WHERE id = $1`, [unitId]);

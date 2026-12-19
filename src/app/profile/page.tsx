@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { crmService } from '@/lib/crm-service';
-import { createClient } from '@/lib/supabase/client';
+import { createClient } from '@/lib/api/database';
 import Link from 'next/link';
 import { Profile, UserRole } from '@/lib/types/crm';
 import { DashboardShell } from '@/components/layout/DashboardShell';
@@ -103,7 +103,7 @@ export default function ProfilePage() {
     try {
       const updated = await crmService.updateProfile(currentUser.id, {
         full_name: fullName.trim(),
-        ...(!createClient() && { email: email.trim() }),
+
         phone: phone.trim(),
         avatar_url: avatarUrl || null,
       });
@@ -351,7 +351,7 @@ export default function ProfilePage() {
               <div className="text-xs font-mono font-bold text-foreground truncate mt-1">
                 {currentUser.id}
               </div>
-              <p className="text-[11px] text-muted-foreground mt-1">Supabase Auth profile</p>
+              <p className="text-[11px] text-muted-foreground mt-1">NestCRM staff profile</p>
             </CardContent>
           </Card>
         </div>

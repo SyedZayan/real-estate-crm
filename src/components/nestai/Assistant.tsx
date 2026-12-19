@@ -1,4 +1,6 @@
 'use client';
+import {getApiToken,getApiBaseUrl} from '@/lib/api/client';
+
 import { useState, useEffect, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import {
@@ -15,9 +17,9 @@ import {
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { createClient } from '@/lib/supabase/client';
-import { isNodeApiMode } from '@/lib/api/client';
-import { nodeApi } from '@/lib/api';
+import { createClient } from '@/lib/api/database';
+
+
 import { toast } from 'sonner';
 import type { Listing } from '@/components/properties/map/data';
 
@@ -44,32 +46,7 @@ function Picker({ unit, id, choose }: { unit: boolean; id: string; choose: (s: s
   useEffect(() => {
     const controller = new AbortController();
     const timer = setTimeout(async () => {
-      if (isNodeApiMode()) {
-        try {
-          if (unit) {
-            const units = await nodeApi.projects.listUnits();
-            const filtered = units
-              .filter((u) => u.status === 'Available')
-              .slice(0, 20)
-              .map((u) => ({ id: u.id, label: u.listing_name ?? u.unit_number }));
-            if (!controller.signal.aborted) setOptions(filtered);
-          } else {
-            const leads = await nodeApi.leads.list();
-            if (!controller.signal.aborted) {
-              setOptions(
-                leads.slice(0, 20).map((l) => ({
-                  id: l.id,
-                  label: `${l.first_name} ${l.last_name}`.trim(),
-                })),
-              );
-            }
-          }
-          setFailed(false);
-        } catch {
-          if (!controller.signal.aborted) setFailed(true);
-        }
-        return;
-      }
+
       const db = createClient();
       if (!db) return;
       const term = query
@@ -97,7 +74,7 @@ function Picker({ unit, id, choose }: { unit: boolean; id: string; choose: (s: s
       if (controller.signal.aborted) return;
       setFailed(!!error);
       setOptions(
-        (data ?? []).map((row) =>
+        (data ?? []).map((row:Record<string,string>) =>
           'unit_id' in row
             ? { id: row.unit_id, label: row.project + ' · ' + (row.listing_name || row.unit_number) }
             : { id: row.id, label: row.first_name + ' ' + row.last_name },
@@ -213,24 +190,10 @@ function Tool({ mode, current }: { mode: Mode; current?: string }) {
     const end = new Date(start);
     end.setDate(start.getDate() + 1);
     try {
-      if (isNodeApiMode()) {
-        const res = (await nodeApi.team.nestAi({
-          action: mode,
-          prompt,
-          language: language as 'English' | 'Urdu' | 'Roman Urdu',
-          id: target || undefined,
-          start: start.toISOString(),
-          end: end.toISOString(),
-        })) as { reply?: string; filters?: Record<string, string | number | null> };
-        setResult({
-          text: res.reply,
-          filters: res.filters,
-        });
-        return;
-      }
-      const r = await fetch('/api/nestai', {
+
+      const r = await fetch(getApiBaseUrl()+'/nestai', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { Authorization: 'Bearer '+getApiToken(), 'Content-Type': 'application/json' },
         signal: controller.signal,
         body: JSON.stringify({
           action: mode,

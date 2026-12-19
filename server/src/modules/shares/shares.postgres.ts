@@ -80,7 +80,7 @@ export class PostgresSharesRepository implements SharesRepository {
               COALESCE(ul.purpose, 'Sale') AS purpose,
               COALESCE(ul.city, 'Karachi') AS city,
               ul.neighborhood, ul.bedrooms, ul.bathrooms,
-              COALESCE(ul.images, '[]'::jsonb) AS images,
+              COALESCE(ul.images, '{}'::text[]) AS images,
               round(ul.lat::numeric, 2)::float8 AS lat,
               round(ul.lng::numeric, 2)::float8 AS lng
        FROM public.units u

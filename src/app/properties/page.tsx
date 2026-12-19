@@ -2,17 +2,20 @@
 
 import React, { useState, useEffect, Suspense, useCallback } from 'react';
 import { MediaPicker, InventoryMedia } from '@/components/properties/UnitMedia';
-import {saveWithMedia, type MediaItem} from '@/lib/unit-upload';
+import { saveWithMedia, type MediaItem } from '@/lib/unit-upload';
 import dynamic from 'next/dynamic';
 
-const SharePanel = dynamic(()=>import('@/components/properties/SharePanel'),{ssr:false});
+const SharePanel = dynamic(() => import('@/components/properties/SharePanel'), { ssr: false });
 const Explorer = dynamic(() => import('@/components/properties/map/Explorer'), {
-  ssr: false, loading: () => <div className="h-96 animate-pulse rounded-xl bg-muted" />,
+  ssr: false,
+  loading: () => <div className="h-96 animate-pulse rounded-xl bg-muted" />,
 });
-const LocationEditor = dynamic(() => import('@/components/properties/map/LocationEditor'), { ssr: false });
+const LocationEditor = dynamic(() => import('@/components/properties/map/LocationEditor'), {
+  ssr: false,
+});
 import { Building, Project, ProjectStatus, PropertyUnit, UnitType } from '@/lib/types/crm';
 import { crmService } from '@/lib/crm-service';
-import { createClient } from '@/lib/supabase/client';
+import { createClient } from '@/lib/api/database';
 import { DashboardShell } from '@/components/layout/DashboardShell';
 import { BookingModal } from '@/components/bookings/BookingModal';
 import { ListingEditor, type Rep } from '@/components/properties/ListingEditor';
@@ -29,26 +32,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-} from '@/components/ui/select';
+import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select';
 import { toast } from 'sonner';
-import {
-  CheckCircle,
-  XCircle,
-  Filter,
-  BookmarkCheck,
-  Layers,
-  MapPin,
-  Plus,
-} from 'lucide-react';
+import { CheckCircle, XCircle, Filter, BookmarkCheck, Layers, MapPin, Plus } from 'lucide-react';
 
 function PropertiesContent() {
-  const [sharing,setSharing]=useState(false);
-  const [picks,pick]=useState<string[]>([]);
+  const [sharing, setSharing] = useState(false);
+  const [picks, pick] = useState<string[]>([]);
   const [explore, setExplore] = useState(false);
   const [listingId, setListingId] = useState('');
   const [revision, setRevision] = useState(0);
@@ -62,18 +52,31 @@ function PropertiesContent() {
     void client.auth.getSession().then(async ({ data }) => {
       if (!data.session || controller.signal.aborted) return;
       const [profile, grants] = await Promise.all([
-        client.from('profiles').select('role').eq('id', data.session.user.id).abortSignal(controller.signal).maybeSingle(),
-        client.from('map_project_access').select('project_id').eq('can_edit', true).abortSignal(controller.signal),
+        client
+          .from('profiles')
+          .select('role')
+          .eq('id', data.session.user.id)
+          .abortSignal(controller.signal)
+          .maybeSingle(),
+        client
+          .from('map_project_access')
+          .select('project_id')
+          .eq('can_edit', true)
+          .abortSignal(controller.signal),
       ]);
       if (!controller.signal.aborted && profile.data?.role === 'admin') {
-        setEditableProjects(new Set(grants.data?.map(row => row.project_id)));
-        const {data} = await client.rpc('listing_reps').abortSignal(controller.signal);
+        setEditableProjects(
+          new Set(grants.data?.map((row: { project_id: string }) => row.project_id)),
+        );
+        const { data } = await client.rpc('listing_reps').abortSignal(controller.signal);
         if (data && !controller.signal.aborted) setReps(data);
       }
     });
     return () => controller.abort();
   }, []);
-  const [projects, setProjects] = useState<(Project & { building_count: number; unit_count: number })[]>([]);
+  const [projects, setProjects] = useState<
+    (Project & { building_count: number; unit_count: number })[]
+  >([]);
   const [buildings, setBuildings] = useState<Building[]>([]);
   const [units, setUnits] = useState<PropertyUnit[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>('All');
@@ -88,9 +91,9 @@ function PropertiesContent() {
   const [propertyTotalFloors, setPropertyTotalFloors] = useState('');
   const [isCreatingProperty, setIsCreatingProperty] = useState(false);
   const [isAddUnitModalOpen, setIsAddUnitModalOpen] = useState(false);
-  const [projectMedia,setProjectMedia]=useState<MediaItem[]>([]);
-  const [media,setMedia]=useState<MediaItem[]>([]);
-  const [progress,setProgress]=useState('');
+  const [projectMedia, setProjectMedia] = useState<MediaItem[]>([]);
+  const [media, setMedia] = useState<MediaItem[]>([]);
+  const [progress, setProgress] = useState('');
   const [addProjectId, setAddProjectId] = useState('');
   const [addBuildingId, setAddBuildingId] = useState('');
   const [unitNumber, setUnitNumber] = useState('');
@@ -104,7 +107,11 @@ function PropertiesContent() {
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
   const [selectedUnitForBooking, setSelectedUnitForBooking] = useState<PropertyUnit | null>(null);
 
+  const [page, setPage] = useState(0);
+  const [more, setMore] = useState(false);
+  const currentLoad = React.useRef(0);
   const loadProperties = useCallback(async () => {
+    const revision = ++currentLoad.current;
     const [pList, bList, uList] = await Promise.all([
       crmService.getProjects(),
       crmService.getBuildings(),
@@ -112,12 +119,16 @@ function PropertiesContent() {
         projectId: selectedProjectId,
         status: statusFilter,
         type: typeFilter,
+        offset: page * 48,
+        limit: 49,
       }),
     ]);
+    if (revision !== currentLoad.current) return;
+    setMore(uList.length > 48);
     setProjects(pList);
     setBuildings(bList);
-    setUnits(uList);
-  }, [selectedProjectId, statusFilter, typeFilter]);
+    setUnits(uList.slice(0, 48));
+  }, [selectedProjectId, statusFilter, typeFilter, page]);
 
   useEffect(() => {
     void Promise.resolve().then(loadProperties);
@@ -129,7 +140,9 @@ function PropertiesContent() {
   };
 
   const getProjectName = (projectId: string) =>
-    projectId === 'All' ? 'All Projects' : projects.find((project) => project.id === projectId)?.name || 'All Projects';
+    projectId === 'All'
+      ? 'All Projects'
+      : projects.find((project) => project.id === projectId)?.name || 'All Projects';
 
   const resetAddUnitForm = () => {
     setMedia([]);
@@ -167,16 +180,23 @@ function PropertiesContent() {
 
     setIsCreatingProperty(true);
     try {
-      const created=await saveWithMedia(projectMedia, [], crmService.getCurrentUser().id, setProgress, files=>crmService.createProject({
-        media:files,
-        name: propertyName.trim(),
-        location: propertyLocation.trim(),
-        city: propertyCity.trim(),
-        status: propertyStatus,
-        buildingName: propertyBuildingName.trim(),
-        totalFloors,
-      }));
-      if(createClient()) setEditableProjects(previous=>new Set([...previous,created.id]));
+      const created = await saveWithMedia(
+        projectMedia,
+        [],
+        crmService.getCurrentUser().id,
+        setProgress,
+        (files) =>
+          crmService.createProject({
+            media: files,
+            name: propertyName.trim(),
+            location: propertyLocation.trim(),
+            city: propertyCity.trim(),
+            status: propertyStatus,
+            buildingName: propertyBuildingName.trim(),
+            totalFloors,
+          }),
+      );
+      if (createClient()) setEditableProjects((previous) => new Set([...previous, created.id]));
       toast.success('Property added successfully.');
       setIsAddPropertyModalOpen(false);
       resetAddPropertyForm();
@@ -190,7 +210,9 @@ function PropertiesContent() {
   };
 
   const openAddUnitModal = () => {
-    const initialProjectId = editableProjects.has(selectedProjectId) ? selectedProjectId : projects.find(p=>editableProjects.has(p.id))?.id || projects[0]?.id || '';
+    const initialProjectId = editableProjects.has(selectedProjectId)
+      ? selectedProjectId
+      : projects.find((p) => editableProjects.has(p.id))?.id || projects[0]?.id || '';
     const firstBuilding = buildings.find((building) => building.project_id === initialProjectId);
     setAddProjectId(initialProjectId || firstBuilding?.project_id || '');
     setAddBuildingId(firstBuilding?.id || '');
@@ -215,17 +237,20 @@ function PropertiesContent() {
     }
 
     setIsCreatingUnit(true);
-    const locate = editableProjects.has(addProjectId) && new FormData(event.currentTarget).has('locate');
+    const locate =
+      editableProjects.has(addProjectId) && new FormData(event.currentTarget).has('locate');
     try {
-      const created = await saveWithMedia(media, [], addProjectId, setProgress, files => crmService.createUnit({
-        media: files,
-        building_id: addBuildingId,
-        unit_number: unitNumber.trim(),
-        type: unitType,
-        floor,
-        area_sqft: area,
-        price,
-      }));
+      const created = await saveWithMedia(media, [], addProjectId, setProgress, (files) =>
+        crmService.createUnit({
+          media: files,
+          building_id: addBuildingId,
+          unit_number: unitNumber.trim(),
+          type: unitType,
+          floor,
+          area_sqft: area,
+          price,
+        }),
+      );
       toast.success('Unit added successfully.');
       if (locate) setEditing(created);
       setIsAddUnitModalOpen(false);
@@ -289,258 +314,393 @@ function PropertiesContent() {
             <Button variant="outline" className="rounded-full" onClick={() => setExplore(!explore)}>
               {explore ? <Layers /> : <MapPin />} {explore ? 'Inventory' : 'Map view'}
             </Button>
-            {!explore&&<Button variant="outline" className="rounded-full" onClick={()=>setSharing(true)}>Client links {picks.length>0&&'('+picks.length+')'}</Button>}
+            {!explore && (
+              <Button variant="outline" className="rounded-full" onClick={() => setSharing(true)}>
+                Client links {picks.length > 0 && '(' + picks.length + ')'}
+              </Button>
+            )}
             {!explore && inventoryActions}
           </div>
         </div>
 
-        {sharing&&<SharePanel ids={picks} clear={()=>pick([])} close={()=>setSharing(false)}/>}
-        {listingId && <ListingEditor id={listingId} close={() => setListingId('')}
-          saved={() => { setListingId(''); setRevision(v => v + 1); void loadProperties(); }}
-          locate={unit => { setListingId(''); setEditing(unit); }} />}
-        {editing && <LocationEditor unit={editing} close={() => {
-          setEditing(undefined); setRevision(v => v + 1); void loadProperties();
-        }} />}
-        {explore ? <Explorer edit={setListingId} editable={editableProjects} revision={revision} /> : <>
-        {/* Master Projects Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
-          {projects.map((proj) => {
-            const isSelected = selectedProjectId === proj.id;
-            return (
-              <div
-                key={proj.id}
-                onClick={() => setSelectedProjectId(isSelected ? 'All' : proj.id)}
-                className={`group relative overflow-hidden rounded-2xl border p-5 transition-all duration-200 cursor-pointer ${
-                  isSelected
-                    ? 'border-foreground bg-card shadow-sm'
-                    : 'border-border/70 bg-card hover:border-foreground/20 hover:shadow-2xs'
-                }`}
-              >
-                {proj.featured_image==='/karachi-demo.webp'&&<div className="mb-3 h-28 rounded-xl bg-cover bg-center" style={{backgroundImage:'url(/karachi-demo.webp)'}}/>}
-                {proj.media_cover && <div className="mb-3"><InventoryMedia id={proj.id} cover={proj.media_cover} title={proj.name} project/></div>}
-                <div className="flex items-start justify-between">
-                  <div>
-                    <h3 className="font-semibold text-sm text-foreground group-hover:text-primary transition">
-                      {proj.name}
-                    </h3>
-                    <div className="flex items-center gap-1 text-xs text-muted-foreground mt-1">
-                      <MapPin className="h-3 w-3" />
-                      <span>{proj.location}, {proj.city}</span>
-                    </div>
-                  </div>
-                  <Badge
-                    variant="outline"
-                    className={`text-[10px] ${
-                      proj.status === 'Ready to Move'
-                        ? 'border-border bg-background text-foreground'
-                        : 'border-border bg-muted text-foreground'
+        {sharing && (
+          <SharePanel ids={picks} clear={() => pick([])} close={() => setSharing(false)} />
+        )}
+        {listingId && (
+          <ListingEditor
+            id={listingId}
+            close={() => setListingId('')}
+            saved={() => {
+              setListingId('');
+              setRevision((v) => v + 1);
+              void loadProperties();
+            }}
+            locate={(unit) => {
+              setListingId('');
+              setEditing(unit);
+            }}
+          />
+        )}
+        {editing && (
+          <LocationEditor
+            unit={editing}
+            close={() => {
+              setEditing(undefined);
+              setRevision((v) => v + 1);
+              void loadProperties();
+            }}
+          />
+        )}
+        {explore ? (
+          <Explorer edit={setListingId} editable={editableProjects} revision={revision} />
+        ) : (
+          <>
+            {/* Master Projects Grid */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+              {projects.map((proj) => {
+                const isSelected = selectedProjectId === proj.id;
+                return (
+                  <div
+                    key={proj.id}
+                    onClick={() => {
+                      setPage(0);
+                      setSelectedProjectId(isSelected ? 'All' : proj.id);
+                    }}
+                    className={`group relative overflow-hidden rounded-2xl border p-5 transition-all duration-200 cursor-pointer ${
+                      isSelected
+                        ? 'border-foreground bg-card shadow-sm'
+                        : 'border-border/70 bg-card hover:border-foreground/20 hover:shadow-2xs'
                     }`}
                   >
-                    {proj.status}
-                  </Badge>
-                </div>
-
-                <div className="mt-4 pt-3 border-t border-border/60 flex items-center justify-between text-xs text-muted-foreground">
-                  <div className="flex items-center gap-1">
-                    <Layers className="h-3.5 w-3.5" />
-                    <span>{proj.building_count} Towers/Phases</span>
-                  </div>
-                  <span className="font-medium text-foreground">{proj.unit_count} Units</span>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Unit Matrix Filter Bar */}
-        <div className="flex flex-col gap-3 bg-card p-3 rounded-2xl border border-border/70 shadow-2xs xl:flex-row xl:items-center xl:justify-between">
-          <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap w-full xl:w-auto">
-            <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-semibold uppercase tracking-wider shrink-0 w-full sm:w-auto">
-              <Filter className="h-3.5 w-3.5" />
-              <span>Filters:</span>
-            </div>
-
-            {/* Project Filter */}
-            <Select value={selectedProjectId} onValueChange={(val) => val && setSelectedProjectId(val)}>
-              <SelectTrigger className="flex-1 sm:flex-none sm:w-[180px] text-xs h-9 rounded-full bg-muted/40 border-transparent min-w-0">
-                <span className="truncate text-left">{getProjectName(selectedProjectId)}</span>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="All">All Projects</SelectItem>
-                {projects.map((p) => (
-                  <SelectItem key={p.id} value={p.id} className="text-xs">
-                    {p.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            {/* Availability Filter */}
-            <Select
-              value={statusFilter}
-              onValueChange={(val) => val && setStatusFilter(val as 'All' | 'Available' | 'Booked')}
-            >
-              <SelectTrigger className="flex-1 sm:flex-none sm:w-[140px] text-xs h-9 rounded-full bg-muted/40 border-transparent min-w-0">
-                <span className="truncate text-left">
-                  {statusFilter === 'All' ? 'All Status' : statusFilter}
-                </span>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="All">All Status</SelectItem>
-                <SelectItem value="Available">Available</SelectItem>
-                <SelectItem value="Booked">Booked</SelectItem>
-              </SelectContent>
-            </Select>
-
-            {/* Type Filter */}
-            <Select value={typeFilter} onValueChange={(val) => val && setTypeFilter(val)}>
-              <SelectTrigger className="flex-1 sm:flex-none sm:w-[130px] text-xs h-9 rounded-full bg-muted/40 border-transparent min-w-0">
-                <span className="truncate text-left">
-                  {typeFilter === 'All' ? 'All Types' : typeFilter}
-                </span>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="All">All Types</SelectItem>
-                <SelectItem value="1BHK">1BHK</SelectItem>
-                <SelectItem value="2BHK">2BHK</SelectItem>
-                <SelectItem value="3BHK">3BHK</SelectItem>
-                <SelectItem value="Penthouse">Penthouse</SelectItem>
-                <SelectItem value="Villa">Villa</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          {/* Availability Counters */}
-          <div className="flex items-center gap-2 text-xs flex-wrap sm:flex-nowrap">
-            <span className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-background text-foreground border border-border font-medium">
-              <span className="h-1.5 w-1.5 rounded-full bg-foreground" />
-              {availableCount} Available
-            </span>
-            <span className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-muted text-muted-foreground border border-border font-medium">
-              <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground" />
-              {bookedCount} Booked
-            </span>
-          </div>
-        </div>
-
-        {/* Units Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4">
-          {units.length === 0 ? (
-            <div className="col-span-full rounded-lg border border-border bg-card p-12 text-center text-muted-foreground text-sm">
-              No property units found matching current filter parameters.
-            </div>
-          ) : (
-            units.map((unit) => {
-              const isBooked = unit.status === 'Booked';
-
-              return (
-                <Card
-                  key={unit.id}
-                  className={`relative overflow-hidden transition-all duration-150 bg-card border ${
-                    isBooked
-                      ? 'border-border/60 bg-muted/20 opacity-80'
-                      : 'border-border hover:border-primary/50 hover:shadow-2xs'
-                  }`}
-                >
-                  <CardContent className="p-4 space-y-3">
-                    {unit.media_cover && <InventoryMedia id={unit.id} cover={unit.media_cover} title={unit.listing_name || unit.unit_number} />}
-                    {!unit.media_cover&&unit.building?.project?.featured_image==='/karachi-demo.webp'&&<div className="h-32 rounded-xl bg-cover bg-center" role="img" aria-label="Illustrative Karachi property" style={{backgroundImage:'url(/karachi-demo.webp)'}}/>}
-                    {!isBooked&&<label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-muted-foreground"><input className="size-4 accent-primary" type="checkbox" checked={picks.includes(unit.id)} disabled={picks.length>=10&&!picks.includes(unit.id)} onChange={e=>pick(e.target.checked?[...picks,unit.id]:picks.filter(id=>id!==unit.id))}/>Include in client shortlist</label>}
-                    {/* Unit Header */}
+                    {proj.featured_image === '/karachi-demo.webp' && (
+                      <div
+                        className="mb-3 h-28 rounded-xl bg-cover bg-center"
+                        style={{ backgroundImage: 'url(/karachi-demo.webp)' }}
+                      />
+                    )}
+                    {proj.media_cover && (
+                      <div className="mb-3">
+                        <InventoryMedia
+                          id={proj.id}
+                          cover={proj.media_cover}
+                          title={proj.name}
+                          project
+                        />
+                      </div>
+                    )}
                     <div className="flex items-start justify-between">
                       <div>
-                        <div className="flex items-center gap-1.5">
-                          <h4 className="font-bold text-sm text-foreground">
-                            {unit.listing_name || unit.unit_number}
-                          </h4>
-                          <span className="text-[11px] text-muted-foreground">
-                            • Flr {unit.floor}
+                        <h3 className="font-semibold text-sm text-foreground group-hover:text-primary transition">
+                          {proj.name}
+                        </h3>
+                        <div className="flex items-center gap-1 text-xs text-muted-foreground mt-1">
+                          <MapPin className="h-3 w-3" />
+                          <span>
+                            {proj.location}, {proj.city}
                           </span>
                         </div>
-                        <p className="text-[11px] text-muted-foreground truncate max-w-[170px]">
-                          {unit.listing_name && unit.unit_number + ' · '}{unit.building?.name || 'Main Tower'}
-                        </p>
                       </div>
-
                       <Badge
-                        variant={isBooked ? 'secondary' : 'outline'}
-                        className={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 ${
-                          isBooked
-                            ? 'bg-muted text-muted-foreground'
-                            : 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                        variant="outline"
+                        className={`text-[10px] ${
+                          proj.status === 'Ready to Move'
+                            ? 'border-border bg-background text-foreground'
+                            : 'border-border bg-muted text-foreground'
                         }`}
                       >
-                        {isBooked ? (
-                          <span className="flex items-center gap-1">
-                            <XCircle className="h-3 w-3" /> Booked
-                          </span>
-                        ) : (
-                          <span className="flex items-center gap-1">
-                            <CheckCircle className="h-3 w-3 text-emerald-600" /> Available
-                          </span>
-                        )}
+                        {proj.status}
                       </Badge>
                     </div>
 
-                    {editableProjects.has(unit.building?.project_id ?? '') && (
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="truncate text-muted-foreground">
-                          {unit.assigned_to ? (reps.find(r => r.rep_id === unit.assigned_to)?.rep_name ?? 'Assigned') : 'Unassigned'}
-                        </span>
-                        <Button size="sm" variant="outline" onClick={() => setListingId(unit.id)}>Edit listing</Button>
+                    <div className="mt-4 pt-3 border-t border-border/60 flex items-center justify-between text-xs text-muted-foreground">
+                      <div className="flex items-center gap-1">
+                        <Layers className="h-3.5 w-3.5" />
+                        <span>{proj.building_count} Towers/Phases</span>
                       </div>
-                    )}
-                    {/* Unit Specs */}
-                    <div className="grid grid-cols-2 gap-2 text-xs py-2 px-2.5 rounded-md bg-muted/40 border border-border/50">
-                      <div>
-                        <span className="text-muted-foreground block text-[10px] uppercase font-medium">Type</span>
-                        <span className="font-semibold text-foreground">{unit.type}</span>
-                      </div>
-                      <div>
-                        <span className="text-muted-foreground block text-[10px] uppercase font-medium">Area</span>
-                        <span className="font-semibold text-foreground">{unit.area_sqft} sqft</span>
-                      </div>
+                      <span className="font-medium text-foreground">{proj.unit_count} Units</span>
                     </div>
+                  </div>
+                );
+              })}
+            </div>
 
-                    {/* Price & Action */}
-                    <div className="pt-2 border-t border-border/60 flex items-center justify-between">
-                      <div>
-                        <span className="text-[9px] uppercase text-muted-foreground font-semibold block">
-                          Price
-                        </span>
-                        <span className="text-sm font-bold text-foreground">
-                          {unit.unit_locations?.currency ?? 'USD'} {unit.price.toLocaleString()}
-                        </span>
-                      </div>
+            {/* Unit Matrix Filter Bar */}
+            <div className="flex flex-col gap-3 bg-card p-3 rounded-2xl border border-border/70 shadow-2xs xl:flex-row xl:items-center xl:justify-between">
+              <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap w-full xl:w-auto">
+                <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-semibold uppercase tracking-wider shrink-0 w-full sm:w-auto">
+                  <Filter className="h-3.5 w-3.5" />
+                  <span>Filters:</span>
+                </div>
 
-                      {editableProjects.has(unit.building?.project_id ?? '') && (
-                        <Button size="icon-sm" variant="outline" title="Edit map listing"
-                          aria-label={'Edit map listing for ' + unit.unit_number} onClick={() => setEditing(unit)}>
-                          <MapPin />
-                        </Button>
-                      )}
-                      {isBooked ? (
-                        <span className="text-[11px] text-muted-foreground font-medium italic">
-                          Locked
-                        </span>
-                      ) : (
-                        <Button
-                          size="sm"
-                          onClick={() => handleBookUnit(unit)}
-                          className="h-7 px-2.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-medium shadow-2xs flex items-center gap-1"
-                        >
-                          <BookmarkCheck className="h-3 w-3" />
-                          Book
-                        </Button>
-                      )}
-                    </div>
-                  </CardContent>
-                </Card>
-              );
-            })
-          )}
-        </div>
-        </>}
+                {/* Project Filter */}
+                <Select
+                  value={selectedProjectId}
+                  onValueChange={(val) => {
+                    setPage(0);
+                    if (val) setSelectedProjectId(val);
+                  }}
+                >
+                  <SelectTrigger className="flex-1 sm:flex-none sm:w-[180px] text-xs h-9 rounded-full bg-muted/40 border-transparent min-w-0">
+                    <span className="truncate text-left">{getProjectName(selectedProjectId)}</span>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="All">All Projects</SelectItem>
+                    {projects.map((p) => (
+                      <SelectItem key={p.id} value={p.id} className="text-xs">
+                        {p.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+
+                {/* Availability Filter */}
+                <Select
+                  value={statusFilter}
+                  onValueChange={(val) => {
+                    setPage(0);
+                    if (val) setStatusFilter(val as 'All' | 'Available' | 'Booked');
+                  }}
+                >
+                  <SelectTrigger className="flex-1 sm:flex-none sm:w-[140px] text-xs h-9 rounded-full bg-muted/40 border-transparent min-w-0">
+                    <span className="truncate text-left">
+                      {statusFilter === 'All' ? 'All Status' : statusFilter}
+                    </span>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="All">All Status</SelectItem>
+                    <SelectItem value="Available">Available</SelectItem>
+                    <SelectItem value="Booked">Booked</SelectItem>
+                  </SelectContent>
+                </Select>
+
+                {/* Type Filter */}
+                <Select
+                  value={typeFilter}
+                  onValueChange={(val) => {
+                    setPage(0);
+                    if (val) setTypeFilter(val);
+                  }}
+                >
+                  <SelectTrigger className="flex-1 sm:flex-none sm:w-[130px] text-xs h-9 rounded-full bg-muted/40 border-transparent min-w-0">
+                    <span className="truncate text-left">
+                      {typeFilter === 'All' ? 'All Types' : typeFilter}
+                    </span>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="All">All Types</SelectItem>
+                    <SelectItem value="1BHK">1BHK</SelectItem>
+                    <SelectItem value="2BHK">2BHK</SelectItem>
+                    <SelectItem value="3BHK">3BHK</SelectItem>
+                    <SelectItem value="Penthouse">Penthouse</SelectItem>
+                    <SelectItem value="Villa">Villa</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {(page > 0 || more) && (
+                <div className="flex items-center gap-2 text-xs">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={!page}
+                    onClick={() => setPage(page - 1)}
+                  >
+                    Previous
+                  </Button>
+                  Page {page + 1}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={!more}
+                    onClick={() => setPage(page + 1)}
+                  >
+                    Next
+                  </Button>
+                </div>
+              )}
+              <div className="flex items-center gap-2 text-xs flex-wrap sm:flex-nowrap">
+                <span className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-background text-foreground border border-border font-medium">
+                  <span className="h-1.5 w-1.5 rounded-full bg-foreground" />
+                  {availableCount} Available {more || page > 0 ? 'on page' : ''}
+                </span>
+                <span className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-muted text-muted-foreground border border-border font-medium">
+                  <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground" />
+                  {bookedCount} Booked {more || page > 0 ? 'on page' : ''}
+                </span>
+              </div>
+            </div>
+
+            {/* Units Grid */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4">
+              {units.length === 0 ? (
+                <div className="col-span-full rounded-lg border border-border bg-card p-12 text-center text-muted-foreground text-sm">
+                  No property units found matching current filter parameters.
+                </div>
+              ) : (
+                units.map((unit) => {
+                  const isBooked = unit.status === 'Booked';
+
+                  return (
+                    <Card
+                      key={unit.id}
+                      className={`relative overflow-hidden transition-all duration-150 bg-card border ${
+                        isBooked
+                          ? 'border-border/60 bg-muted/20 opacity-80'
+                          : 'border-border hover:border-primary/50 hover:shadow-2xs'
+                      }`}
+                    >
+                      <CardContent className="p-4 space-y-3">
+                        {unit.media_cover && (
+                          <InventoryMedia
+                            id={unit.id}
+                            cover={unit.media_cover}
+                            title={unit.listing_name || unit.unit_number}
+                          />
+                        )}
+                        {!unit.media_cover &&
+                          unit.building?.project?.featured_image === '/karachi-demo.webp' && (
+                            <div
+                              className="h-32 rounded-xl bg-cover bg-center"
+                              role="img"
+                              aria-label="Illustrative Karachi property"
+                              style={{ backgroundImage: 'url(/karachi-demo.webp)' }}
+                            />
+                          )}
+                        {!isBooked && (
+                          <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-muted-foreground">
+                            <input
+                              className="size-4 accent-primary"
+                              type="checkbox"
+                              checked={picks.includes(unit.id)}
+                              disabled={picks.length >= 10 && !picks.includes(unit.id)}
+                              onChange={(e) =>
+                                pick(
+                                  e.target.checked
+                                    ? [...picks, unit.id]
+                                    : picks.filter((id) => id !== unit.id),
+                                )
+                              }
+                            />
+                            Include in client shortlist
+                          </label>
+                        )}
+                        {/* Unit Header */}
+                        <div className="flex items-start justify-between">
+                          <div>
+                            <div className="flex items-center gap-1.5">
+                              <h4 className="font-bold text-sm text-foreground">
+                                {unit.listing_name || unit.unit_number}
+                              </h4>
+                              <span className="text-[11px] text-muted-foreground">
+                                • Flr {unit.floor}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-muted-foreground truncate max-w-[170px]">
+                              {unit.listing_name && unit.unit_number + ' · '}
+                              {unit.building?.name || 'Main Tower'}
+                            </p>
+                          </div>
+
+                          <Badge
+                            variant={isBooked ? 'secondary' : 'outline'}
+                            className={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 ${
+                              isBooked
+                                ? 'bg-muted text-muted-foreground'
+                                : 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                            }`}
+                          >
+                            {isBooked ? (
+                              <span className="flex items-center gap-1">
+                                <XCircle className="h-3 w-3" /> Booked
+                              </span>
+                            ) : (
+                              <span className="flex items-center gap-1">
+                                <CheckCircle className="h-3 w-3 text-emerald-600" /> Available
+                              </span>
+                            )}
+                          </Badge>
+                        </div>
+
+                        {editableProjects.has(unit.building?.project_id ?? '') && (
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="truncate text-muted-foreground">
+                              {unit.assigned_to
+                                ? (reps.find((r) => r.rep_id === unit.assigned_to)?.rep_name ??
+                                  'Assigned')
+                                : 'Unassigned'}
+                            </span>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setListingId(unit.id)}
+                            >
+                              Edit listing
+                            </Button>
+                          </div>
+                        )}
+                        {/* Unit Specs */}
+                        <div className="grid grid-cols-2 gap-2 text-xs py-2 px-2.5 rounded-md bg-muted/40 border border-border/50">
+                          <div>
+                            <span className="text-muted-foreground block text-[10px] uppercase font-medium">
+                              Type
+                            </span>
+                            <span className="font-semibold text-foreground">{unit.type}</span>
+                          </div>
+                          <div>
+                            <span className="text-muted-foreground block text-[10px] uppercase font-medium">
+                              Area
+                            </span>
+                            <span className="font-semibold text-foreground">
+                              {unit.area_sqft} sqft
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Price & Action */}
+                        <div className="pt-2 border-t border-border/60 flex items-center justify-between">
+                          <div>
+                            <span className="text-[9px] uppercase text-muted-foreground font-semibold block">
+                              Price
+                            </span>
+                            <span className="text-sm font-bold text-foreground">
+                              {unit.unit_locations?.currency ?? 'USD'} {unit.price.toLocaleString()}
+                            </span>
+                          </div>
+
+                          {editableProjects.has(unit.building?.project_id ?? '') && (
+                            <Button
+                              size="icon-sm"
+                              variant="outline"
+                              title="Edit map listing"
+                              aria-label={'Edit map listing for ' + unit.unit_number}
+                              onClick={() => setEditing(unit)}
+                            >
+                              <MapPin />
+                            </Button>
+                          )}
+                          {isBooked ? (
+                            <span className="text-[11px] text-muted-foreground font-medium italic">
+                              Locked
+                            </span>
+                          ) : (
+                            <Button
+                              size="sm"
+                              onClick={() => handleBookUnit(unit)}
+                              className="h-7 px-2.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-medium shadow-2xs flex items-center gap-1"
+                            >
+                              <BookmarkCheck className="h-3 w-3" />
+                              Book
+                            </Button>
+                          )}
+                        </div>
+                      </CardContent>
+                    </Card>
+                  );
+                })
+              )}
+            </div>
+          </>
+        )}
       </div>
 
       {/* Booking Modal */}
@@ -554,7 +714,10 @@ function PropertiesContent() {
         onBookingSuccess={() => loadProperties()}
       />
 
-      <Dialog open={isAddPropertyModalOpen} onOpenChange={(open) => !open && !isCreatingProperty && setIsAddPropertyModalOpen(false)}>
+      <Dialog
+        open={isAddPropertyModalOpen}
+        onOpenChange={(open) => !open && !isCreatingProperty && setIsAddPropertyModalOpen(false)}
+      >
         <DialogContent className="sm:max-w-[560px] w-[calc(100vw-2rem)] max-h-[90dvh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle>Add Property</DialogTitle>
@@ -565,89 +728,108 @@ function PropertiesContent() {
 
           <form onSubmit={handleCreateProperty} className="min-w-0 space-y-4">
             <fieldset disabled={isCreatingProperty} className="min-w-0 space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="propertyName" className="text-xs">Property Name</Label>
-                <Input
-                  id="propertyName"
-                  value={propertyName}
-                  onChange={(event) => setPropertyName(event.target.value)}
-                  placeholder="Emerald Eco Villas"
-                  required
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="propertyName" className="text-xs">
+                    Property Name
+                  </Label>
+                  <Input
+                    id="propertyName"
+                    value={propertyName}
+                    onChange={(event) => setPropertyName(event.target.value)}
+                    placeholder="Emerald Eco Villas"
+                    required
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Status</Label>
+                  <Select
+                    value={propertyStatus}
+                    onValueChange={(val) => {
+                      if (val) setPropertyStatus(val as ProjectStatus);
+                    }}
+                  >
+                    <SelectTrigger className="w-full bg-muted/30">
+                      <span className="truncate text-left">{propertyStatus}</span>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {['Planning', 'Under Construction', 'Ready to Move', 'Sold Out'].map(
+                        (status) => (
+                          <SelectItem key={status} value={status}>
+                            {status}
+                          </SelectItem>
+                        ),
+                      )}
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
 
-              <div className="space-y-1.5">
-                <Label className="text-xs">Status</Label>
-                <Select
-                  value={propertyStatus}
-                  onValueChange={(val) => val && setPropertyStatus(val as ProjectStatus)}
-                >
-                  <SelectTrigger className="w-full bg-muted/30">
-                    <span className="truncate text-left">{propertyStatus}</span>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {['Planning', 'Under Construction', 'Ready to Move', 'Sold Out'].map((status) => (
-                      <SelectItem key={status} value={status}>
-                        {status}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="propertyLocation" className="text-xs">
+                    Address / Location
+                  </Label>
+                  <Input
+                    id="propertyLocation"
+                    value={propertyLocation}
+                    onChange={(event) => setPropertyLocation(event.target.value)}
+                    placeholder="12 Greenwood Valley"
+                    required
+                  />
+                </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="propertyLocation" className="text-xs">Address / Location</Label>
-                <Input
-                  id="propertyLocation"
-                  value={propertyLocation}
-                  onChange={(event) => setPropertyLocation(event.target.value)}
-                  placeholder="12 Greenwood Valley"
-                  required
-                />
+                <div className="space-y-1.5">
+                  <Label htmlFor="propertyCity" className="text-xs">
+                    City / Area
+                  </Label>
+                  <Input
+                    id="propertyCity"
+                    value={propertyCity}
+                    onChange={(event) => setPropertyCity(event.target.value)}
+                    placeholder="Suburbs"
+                    required
+                  />
+                </div>
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="propertyCity" className="text-xs">City / Area</Label>
-                <Input
-                  id="propertyCity"
-                  value={propertyCity}
-                  onChange={(event) => setPropertyCity(event.target.value)}
-                  placeholder="Suburbs"
-                  required
-                />
-              </div>
-            </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="propertyBuildingName" className="text-xs">
+                    First Tower / Phase
+                  </Label>
+                  <Input
+                    id="propertyBuildingName"
+                    value={propertyBuildingName}
+                    onChange={(event) => setPropertyBuildingName(event.target.value)}
+                    placeholder="Phase 1"
+                    required
+                  />
+                </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="propertyBuildingName" className="text-xs">First Tower / Phase</Label>
-                <Input
-                  id="propertyBuildingName"
-                  value={propertyBuildingName}
-                  onChange={(event) => setPropertyBuildingName(event.target.value)}
-                  placeholder="Phase 1"
-                  required
-                />
+                <div className="space-y-1.5">
+                  <Label htmlFor="propertyTotalFloors" className="text-xs">
+                    Total Floors
+                  </Label>
+                  <Input
+                    id="propertyTotalFloors"
+                    type="number"
+                    min="1"
+                    value={propertyTotalFloors}
+                    onChange={(event) => setPropertyTotalFloors(event.target.value)}
+                    placeholder="12"
+                    required
+                  />
+                </div>
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="propertyTotalFloors" className="text-xs">Total Floors</Label>
-                <Input
-                  id="propertyTotalFloors"
-                  type="number"
-                  min="1"
-                  value={propertyTotalFloors}
-                  onChange={(event) => setPropertyTotalFloors(event.target.value)}
-                  placeholder="12"
-                  required
-                />
-              </div>
-            </div>
-
-            <MediaPicker items={projectMedia} change={setProjectMedia} busy={isCreatingProperty} progress={progress}/>
+              <MediaPicker
+                items={projectMedia}
+                change={setProjectMedia}
+                busy={isCreatingProperty}
+                progress={progress}
+              />
             </fieldset>
             <DialogFooter className="pt-4">
               <Button
@@ -666,7 +848,10 @@ function PropertiesContent() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={isAddUnitModalOpen} onOpenChange={(open) => !open && !isCreatingUnit && setIsAddUnitModalOpen(false)}>
+      <Dialog
+        open={isAddUnitModalOpen}
+        onOpenChange={(open) => !open && !isCreatingUnit && setIsAddUnitModalOpen(false)}
+      >
         <DialogContent className="sm:max-w-[560px] w-[calc(100vw-2rem)] max-h-[90dvh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle>Add Property Unit</DialogTitle>
@@ -677,118 +862,149 @@ function PropertiesContent() {
 
           <form onSubmit={handleCreateUnit} className="min-w-0 space-y-4">
             <fieldset disabled={isCreatingUnit} className="min-w-0 space-y-4">
-            {editableProjects.has(addProjectId) && (
-              <label className="flex items-center gap-2 text-xs">
-                <input type="checkbox" name="locate" /> Set map location after adding this unit
-              </label>
-            )}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label className="text-xs">Project</Label>
-                <Select value={addProjectId} onValueChange={(val) => val && handleAddProjectChange(val)}>
-                  <SelectTrigger className="w-full bg-muted/30">
-                    <span className="truncate text-left">{getProjectName(addProjectId)}</span>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {projects.filter(p=>!createClient() || editableProjects.has(p.id)).map((project) => (
-                      <SelectItem key={project.id} value={project.id}>
-                        {project.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+              {editableProjects.has(addProjectId) && (
+                <label className="flex items-center gap-2 text-xs">
+                  <input type="checkbox" name="locate" /> Set map location after adding this unit
+                </label>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Project</Label>
+                  <Select
+                    value={addProjectId}
+                    onValueChange={(val) => val && handleAddProjectChange(val)}
+                  >
+                    <SelectTrigger className="w-full bg-muted/30">
+                      <span className="truncate text-left">{getProjectName(addProjectId)}</span>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {projects
+                        .filter((p) => !createClient() || editableProjects.has(p.id))
+                        .map((project) => (
+                          <SelectItem key={project.id} value={project.id}>
+                            {project.name}
+                          </SelectItem>
+                        ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Building / Tower</Label>
+                  <Select
+                    value={addBuildingId}
+                    onValueChange={(val) => {
+                      if (val) setAddBuildingId(val);
+                    }}
+                  >
+                    <SelectTrigger className="w-full bg-muted/30">
+                      <span className="truncate text-left">
+                        {addUnitBuildings.find((building) => building.id === addBuildingId)?.name ||
+                          'Select building'}
+                      </span>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {addUnitBuildings.map((building) => (
+                        <SelectItem key={building.id} value={building.id}>
+                          {building.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
 
-              <div className="space-y-1.5">
-                <Label className="text-xs">Building / Tower</Label>
-                <Select value={addBuildingId} onValueChange={(val) => val && setAddBuildingId(val)}>
-                  <SelectTrigger className="w-full bg-muted/30">
-                    <span className="truncate text-left">
-                      {addUnitBuildings.find((building) => building.id === addBuildingId)?.name || 'Select building'}
-                    </span>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {addUnitBuildings.map((building) => (
-                      <SelectItem key={building.id} value={building.id}>
-                        {building.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="unitNumber" className="text-xs">
+                    Unit Number
+                  </Label>
+                  <Input
+                    id="unitNumber"
+                    value={unitNumber}
+                    onChange={(event) => setUnitNumber(event.target.value)}
+                    placeholder="A-501"
+                    required
+                  />
+                </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="unitNumber" className="text-xs">Unit Number</Label>
-                <Input
-                  id="unitNumber"
-                  value={unitNumber}
-                  onChange={(event) => setUnitNumber(event.target.value)}
-                  placeholder="A-501"
-                  required
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label className="text-xs">Unit Type</Label>
-                <Select value={unitType} onValueChange={(val) => val && setUnitType(val as UnitType)}>
-                  <SelectTrigger className="w-full bg-muted/30">
-                    <span className="truncate text-left">{unitType}</span>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {['1BHK', '2BHK', '3BHK', '4BHK', 'Penthouse', 'Studio', 'Villa'].map((type) => (
-                      <SelectItem key={type} value={type}>
-                        {type}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="unitFloor" className="text-xs">Floor</Label>
-                <Input
-                  id="unitFloor"
-                  type="number"
-                  min="1"
-                  value={unitFloor}
-                  onChange={(event) => setUnitFloor(event.target.value)}
-                  placeholder="5"
-                  required
-                />
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Unit Type</Label>
+                  <Select
+                    value={unitType}
+                    onValueChange={(val) => {
+                      if (val) setUnitType(val as UnitType);
+                    }}
+                  >
+                    <SelectTrigger className="w-full bg-muted/30">
+                      <span className="truncate text-left">{unitType}</span>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {['1BHK', '2BHK', '3BHK', '4BHK', 'Penthouse', 'Studio', 'Villa'].map(
+                        (type) => (
+                          <SelectItem key={type} value={type}>
+                            {type}
+                          </SelectItem>
+                        ),
+                      )}
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="unitArea" className="text-xs">Area Sqft</Label>
-                <Input
-                  id="unitArea"
-                  type="number"
-                  min="1"
-                  value={unitArea}
-                  onChange={(event) => setUnitArea(event.target.value)}
-                  placeholder="1250"
-                  required
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="unitFloor" className="text-xs">
+                    Floor
+                  </Label>
+                  <Input
+                    id="unitFloor"
+                    type="number"
+                    min="1"
+                    value={unitFloor}
+                    onChange={(event) => setUnitFloor(event.target.value)}
+                    placeholder="5"
+                    required
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="unitArea" className="text-xs">
+                    Area Sqft
+                  </Label>
+                  <Input
+                    id="unitArea"
+                    type="number"
+                    min="1"
+                    value={unitArea}
+                    onChange={(event) => setUnitArea(event.target.value)}
+                    placeholder="1250"
+                    required
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="unitPrice" className="text-xs">
+                    Price
+                  </Label>
+                  <Input
+                    id="unitPrice"
+                    type="number"
+                    min="1"
+                    value={unitPrice}
+                    onChange={(event) => setUnitPrice(event.target.value)}
+                    placeholder="450000"
+                    required
+                  />
+                </div>
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="unitPrice" className="text-xs">Price</Label>
-                <Input
-                  id="unitPrice"
-                  type="number"
-                  min="1"
-                  value={unitPrice}
-                  onChange={(event) => setUnitPrice(event.target.value)}
-                  placeholder="450000"
-                  required
-                />
-              </div>
-            </div>
-
-            <MediaPicker items={media} change={setMedia} busy={isCreatingUnit} progress={progress}/>
+              <MediaPicker
+                items={media}
+                change={setMedia}
+                busy={isCreatingUnit}
+                progress={progress}
+              />
             </fieldset>
             <DialogFooter className="pt-4">
               <Button
@@ -812,7 +1028,11 @@ function PropertiesContent() {
 
 export default function PropertiesPage() {
   return (
-    <Suspense fallback={<div className="p-12 text-center text-xs text-muted-foreground">Loading Properties...</div>}>
+    <Suspense
+      fallback={
+        <div className="p-12 text-center text-xs text-muted-foreground">Loading Properties...</div>
+      }
+    >
       <PropertiesContent />
     </Suspense>
   );

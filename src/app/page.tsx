@@ -121,7 +121,7 @@ export default function DashboardPage() {
               <p className="font-semibold">Booking reports are awaiting setup</p>
               <p className="text-muted-foreground">
                 {currentUser?.role === 'admin'
-                  ? 'Run migration 010 in Supabase, then refresh reports.'
+                  ? 'Check the reporting service, then refresh.'
                   : 'Your administrator needs to finish booking report setup.'}
               </p>
             </div>

@@ -9,10 +9,11 @@ const envSchema = z
     JWT_SECRET: z.string().min(16).default('dev-only-change-in-production-min-32-chars'),
     DATA_MODE: z.enum(['memory', 'postgres']).default('memory'),
     DATABASE_URL: z.string().url().optional(),
-    DATABASE_SSL: z.coerce.boolean().default(false),
+    DATABASE_SSL: z.enum(['true','false']).default('false').transform(v=>v==='true'),
     GROQ_API_KEY: z.string().optional(),
   })
   .superRefine((val, ctx) => {
+    if(val.NODE_ENV==='production'&&(val.DATA_MODE!=='postgres'||!process.env.JWT_SECRET||val.JWT_SECRET.length<32||val.JWT_SECRET.startsWith('dev-only')))ctx.addIssue({code:z.ZodIssueCode.custom,message:'Production requires postgres and an explicit strong JWT_SECRET of 32+ characters.'});
     if (val.DATA_MODE === 'postgres' && !val.DATABASE_URL) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,

@@ -37,13 +37,9 @@ export function ConcurrencyTestModal({
     userB: { status: 'idle', message: 'Waiting to fire transaction...' },
   });
 
-  useEffect(() => {
-    if (isOpen) {
-      setupTest();
-    }
-  }, [isOpen]);
 
-  const setupTest = async () => {
+
+  async function setupTest() {
     const units = await crmService.getUnits({ status: 'Available' });
     const leads = await crmService.getLeads();
     const available = units[0] || null;
@@ -54,6 +50,12 @@ export function ConcurrencyTestModal({
       userB: { status: 'idle', message: 'Ready to submit booking for Agent 2 (Rachel)' },
     });
   };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const timer = setTimeout(setupTest,0);
+    return () => clearTimeout(timer);
+  }, [isOpen]);
 
   const runConcurrencyClash = async () => {
     if (!targetUnit || testLeads.length < 2) return;
@@ -226,7 +228,7 @@ export function ConcurrencyTestModal({
             <ShieldCheck className="h-4 w-4 text-blue-600 mt-0.5 shrink-0" />
             <div>
               <span className="font-semibold">Locking Guarantee: </span>
-              In production with Supabase, PostgreSQL executes{' '}
+              PostgreSQL executes{' '}
               <code className="bg-blue-100 dark:bg-blue-900 px-1 py-0.5 rounded font-mono text-[11px]">
                 SELECT FOR UPDATE
               </code>{' '}

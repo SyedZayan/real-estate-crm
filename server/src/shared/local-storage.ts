@@ -43,7 +43,7 @@ export function verifyMediaToken(token: string, expectedOp: 'upload' | 'read'): 
 
 export async function saveLocalMediaFile(relativePath: string, data: Buffer): Promise<void> {
   const target = path.resolve(UPLOADS_ROOT, relativePath);
-  if (!target.startsWith(UPLOADS_ROOT)) {
+  if (!target.startsWith(UPLOADS_ROOT + path.sep)) {
     throw new Error('Invalid storage path.');
   }
   await mkdir(path.dirname(target), { recursive: true });
@@ -52,7 +52,7 @@ export async function saveLocalMediaFile(relativePath: string, data: Buffer): Pr
 
 export async function readLocalMediaFile(relativePath: string): Promise<Buffer | null> {
   const target = path.resolve(UPLOADS_ROOT, relativePath);
-  if (!target.startsWith(UPLOADS_ROOT)) return null;
+  if (!target.startsWith(UPLOADS_ROOT + path.sep)) return null;
   try {
     return await readFile(target);
   } catch {

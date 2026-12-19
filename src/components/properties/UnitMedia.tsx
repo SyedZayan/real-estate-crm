@@ -2,9 +2,9 @@
 /* eslint-disable @next/next/no-img-element -- Private signed URLs and local object URLs */
 import { useEffect, useRef, useState } from 'react';
 import { Camera, Play, Star, X, Film } from 'lucide-react';
-import { createClient } from '@/lib/supabase/client';
-import { getApiBaseUrl, isNodeApiMode } from '@/lib/api/client';
-import { nodeApi } from '@/lib/api';
+import { createClient } from '@/lib/api/database';
+
+
 import { videoItem, validateFiles, type MediaItem } from '@/lib/unit-upload';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 
@@ -19,15 +19,7 @@ function signed(path: string) {
       queue = [];
       const paths = [...new Set(batch.map((r) => r.path))];
       try {
-        if (isNodeApiMode()) {
-          const urls = await nodeApi.projects.signReadUrls(paths);
-          const origin = getApiBaseUrl().replace(/\/api\/v1$/, '');
-          for (const r of batch) {
-            const found = urls.find((u) => u.path === r.path)?.signedUrl;
-            r.resolve(found ? (found.startsWith('http') ? found : `${origin}${found}`) : '');
-          }
-          return;
-        }
+
         const result = await createClient()?.storage.from('unit-media').createSignedUrls(paths, 600);
         for (const r of batch) r.resolve(result?.data?.[paths.indexOf(r.path)]?.signedUrl || '');
       } catch {

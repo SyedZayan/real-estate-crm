@@ -126,8 +126,8 @@ export default function LoginPage() {
         setMode('signin');
         setSignInEmail(signUpEmail.trim());
       } else {
-        toast.info('Account registered! An administrator must assign your role before full access is granted.');
-        router.push('/');
+        toast.info('Registration received. Ask your director for a verification link before signing in.');
+        setMode('signin');setSignInEmail(signUpEmail.trim());
       }
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Registration failed';

@@ -4,11 +4,14 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "test:postgres": "npm run build && node tests/postgres.cjs",
+    "db:bootstrap": "tsx src/bootstrap.ts",
+    "db:init": "tsx src/schema.ts",
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test tests/*.test.ts"
+    "test": "node --import ./tests/isolated.mjs --import tsx --test tests/*.test.ts"
   },
   "dependencies": {
     "@fastify/cors": "^11.0.0",
@@ -21,6 +24,7 @@
     "zod": "^3.24.2"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
     "@types/node": "^22.10.0",
     "@types/pg": "^8.23.1",
     "tsx": "^4.19.3",

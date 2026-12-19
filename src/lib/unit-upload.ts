@@ -1,6 +1,6 @@
-import { createClient } from '@/lib/supabase/client';
-import { getApiBaseUrl, isNodeApiMode } from '@/lib/api/client';
-import { nodeApi } from '@/lib/api';
+import { createClient } from '@/lib/api/database';
+
+
 
 export type MediaItem = File | string;
 export const videoItem = (item: MediaItem) =>
@@ -119,9 +119,9 @@ export async function saveWithMedia<T>(
 ) {
   const invalid = validateFiles(items);
   if (invalid) throw Error(invalid);
-  const useNode = isNodeApiMode();
-  const storage = useNode ? null : createClient()?.storage.from('unit-media');
-  if (!useNode && !storage && items.length) throw Error('Connect Supabase to upload files.');
+
+  const storage = createClient()?.storage.from('unit-media');
+  if (!storage && items.length) throw Error('Connect the CRM to upload files.');
   const staged: string[] = [],
     paths: string[] = [];
   // The database also prevents deletion of linked files if the save response is lost.
@@ -150,22 +150,7 @@ export async function saveWithMedia<T>(
         [path + '.thumb.webp', thumb],
       ] as const) {
         staged.push(key);
-        if (useNode) {
-          const { uploadUrl } = await nodeApi.projects.signUploadUrl({
-            filename: key.split('/').pop() || 'upload.bin',
-            content_type: blob.type || 'application/octet-stream',
-            unit_id: project,
-          });
-          const origin = getApiBaseUrl().replace(/\/api\/v1$/, '');
-          const fullUrl = uploadUrl.startsWith('http') ? uploadUrl : `${origin}${uploadUrl}`;
-          const res = await fetch(fullUrl, {
-            method: 'PUT',
-            headers: { 'Content-Type': blob.type || 'application/octet-stream' },
-            body: blob,
-          });
-          if (!res.ok) throw Error('Upload failed.');
-          continue;
-        }
+
         const { error } = await storage!.upload(key, blob, {
           contentType: blob.type,
           cacheControl: '3600',

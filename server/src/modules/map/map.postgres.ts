@@ -31,13 +31,13 @@ export class PostgresMapRepository implements MapRepository {
     >(
       `SELECT u.id, u.building_id, u.unit_number, u.listing_name, u.type, u.floor,
               u.area_sqft::float8, u.price::float8, u.status, u.assigned_to,
-              COALESCE(u.media, '[]'::jsonb) AS media, u.created_at::text, u.updated_at::text,
+              COALESCE(u.media, '{}'::text[]) AS media, u.created_at::text, u.updated_at::text,
               p.id AS project_id, p.name AS project_name, b.name AS building_name,
               ul.country AS loc_country, ul.city AS loc_city, ul.neighborhood AS loc_neighborhood,
               ul.address AS loc_address, ul.lat::float8 AS loc_lat, ul.lng::float8 AS loc_lng,
               ul.currency AS loc_currency, ul.purpose AS loc_purpose,
               ul.bedrooms AS loc_bedrooms, ul.bathrooms AS loc_bathrooms,
-              COALESCE(ul.images, '[]'::jsonb) AS loc_images
+              COALESCE(ul.images, '{}'::text[]) AS loc_images
        FROM public.unit_locations ul
        JOIN public.units u ON u.id = ul.unit_id
        JOIN public.buildings b ON b.id = u.building_id
@@ -118,7 +118,7 @@ export class PostgresMapRepository implements MapRepository {
   async getLocation(unitId: string): Promise<UnitLocationRecord | null> {
     const { rows } = await this.pool.query<UnitLocationRecord>(
       `SELECT unit_id, country, city, neighborhood, address, lat::float8, lng::float8,
-              currency, purpose, bedrooms, bathrooms, COALESCE(images, '[]'::jsonb) AS images,
+              currency, purpose, bedrooms, bathrooms, COALESCE(images, '{}'::text[]) AS images,
               now()::text AS updated_at
        FROM public.unit_locations WHERE unit_id = $1 LIMIT 1`,
       [unitId],
@@ -133,7 +133,7 @@ export class PostgresMapRepository implements MapRepository {
     const { rows } = await this.pool.query<UnitLocationRecord>(
       `INSERT INTO public.unit_locations
          (unit_id, country, city, neighborhood, address, lat, lng, currency, purpose, bedrooms, bathrooms, images)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::text[])
        ON CONFLICT (unit_id) DO UPDATE SET
          country = EXCLUDED.country,
          city = EXCLUDED.city,
@@ -147,7 +147,7 @@ export class PostgresMapRepository implements MapRepository {
          bathrooms = EXCLUDED.bathrooms,
          images = EXCLUDED.images
        RETURNING unit_id, country, city, neighborhood, address, lat::float8, lng::float8,
-                 currency, purpose, bedrooms, bathrooms, COALESCE(images, '[]'::jsonb) AS images,
+                 currency, purpose, bedrooms, bathrooms, COALESCE(images, '{}'::text[]) AS images,
                  now()::text AS updated_at`,
       [
         unitId,
@@ -161,7 +161,7 @@ export class PostgresMapRepository implements MapRepository {
         input.purpose,
         input.bedrooms,
         input.bathrooms,
-        JSON.stringify(input.images),
+        input.images,
       ],
     );
     return rows[0] ?? null;

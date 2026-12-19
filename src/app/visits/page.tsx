@@ -6,9 +6,9 @@ import { DashboardShell } from '@/components/layout/DashboardShell';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { createClient } from '@/lib/supabase/client';
-import { isNodeApiMode } from '@/lib/api/client';
-import { nodeApi } from '@/lib/api';
+import { createClient } from '@/lib/api/database';
+
+
 import { crmService } from '@/lib/crm-service';
 import { field, panel, local, useRows, searchText } from '@/components/operations/queries';
 import { toast } from 'sonner';
@@ -157,31 +157,7 @@ function Editor({
     const starts = schedule ? new Date(String(form.get('starts'))).toISOString() : v!.starts;
     setBusy(true);
     try {
-      if (isNodeApiMode()) {
-        if (v?.id) {
-          await nodeApi.operations.updateVisit(v.id, {
-            expected_revision: v.revision,
-            agent: schedule ? String(form.get('host')) : v.agent,
-            starts,
-            minutes: schedule ? Number(form.get('minutes')) : v.minutes,
-            location: schedule ? String(form.get('point')).trim() : v.location,
-            status,
-            outcome: form.get('result') ? String(form.get('result')) : null,
-          });
-        } else {
-          await nodeApi.operations.scheduleVisit({
-            lead_id: lead?.id,
-            unit_id: unit?.id,
-            agent: String(form.get('host')),
-            starts,
-            minutes: Number(form.get('minutes')),
-            location: String(form.get('point')).trim(),
-          });
-        }
-        toast.success('Visit saved');
-        close(true);
-        return;
-      }
+
       const { error } = await createClient()!.rpc('save_visit', {
         buyer: v?.lead_id ?? lead?.id,
         property_id: v?.unit_id ?? unit?.id,

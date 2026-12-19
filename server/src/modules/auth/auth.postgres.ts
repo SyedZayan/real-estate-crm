@@ -48,13 +48,8 @@ export class PostgresAuthRepository implements AuthRepository {
   async create(input: CreateUserInput): Promise<StoredUserRecord> {
     return withTransaction(this.pool, async (client) => {
       const id = randomUUID();
-      const { rows } = await client.query<Profile>(
-        `INSERT INTO public.profiles (id, email, full_name, phone, role)
-         VALUES ($1, $2, $3, $4, $5)
-         RETURNING id, email, full_name, role, avatar_url, phone,
-                   created_at::text, updated_at::text`,
-        [id, input.email.trim().toLowerCase(), input.full_name.trim(), input.phone ?? null, input.role ?? 'pending'],
-      );
+      await client.query("insert into auth.users(id,email,raw_user_meta_data) values($1,$2,$3)",[id,input.email.trim().toLowerCase(),{full_name:input.full_name.trim(),phone:input.phone}]);
+      const {rows}=await client.query<Profile>("select id,email,full_name,role,avatar_url,phone,created_at::text,updated_at::text from public.profiles where id=$1",[id]);
       await client.query(
         `INSERT INTO public.node_auth_credentials (user_id, password_hash)
          VALUES ($1, $2)`,

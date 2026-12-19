@@ -1,3 +1,4 @@
+import {ZodError} from 'zod';
 import type { FastifyError, FastifyReply, FastifyRequest } from 'fastify';
 import { hasZodFastifySchemaValidationErrors } from 'fastify-type-provider-zod';
 
@@ -43,6 +44,7 @@ export class BadRequestError extends AppError {
 }
 
 export function errorHandler(error: FastifyError, req: FastifyRequest, reply: FastifyReply) {
+  if(error instanceof ZodError)return reply.status(400).send({error:'Invalid input.'});
   if (hasZodFastifySchemaValidationErrors(error)) {
     return reply.status(400).send({
       error: error.validation[0]?.message ?? 'Validation failed.',

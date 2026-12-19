@@ -6,9 +6,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { field, panel, local, useRows, searchText } from '@/components/operations/queries';
-import { createClient } from '@/lib/supabase/client';
-import { isNodeApiMode } from '@/lib/api/client';
-import { nodeApi } from '@/lib/api';
+import { createClient } from '@/lib/api/database';
+
+
 import { toast } from 'sonner';
 
 type Account = {
@@ -68,24 +68,7 @@ function Ledger({
     if (!data.get('confirm')) return;
     setBusy(true);
     try {
-      if (isNodeApiMode()) {
-        if (item) {
-          await nodeApi.operations.recordPayment(a.id, {
-            seq: item.seq,
-            amount: Number(data.get('amount')),
-            reference: String(data.get('reference')),
-          });
-        } else {
-          await nodeApi.operations.planPayments(a.id, {
-            months: Number(months),
-            first_due: String(data.get('due')),
-            credit_token: credit,
-          });
-        }
-        toast.success(item ? 'Payment recorded' : 'Installment plan created');
-        close(true);
-        return;
-      }
+
       const db = createClient()!;
       const { error } = item
         ? await db.rpc('record_payment', {

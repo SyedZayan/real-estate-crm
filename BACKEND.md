@@ -5,9 +5,9 @@ This guide covers the repository through [migration 015](supabase/migrations/015
 ## Where a request goes
 
 1. [SessionGate](src/components/layout/SessionGate.tsx) restores the signed-in profile. [DashboardShell](src/components/layout/DashboardShell.tsx) controls staff navigation and access to the assistant. Public property links use a separate page.
-2. The [CRM service](src/lib/crm-service.ts) uses the [browser client](src/lib/supabase/client.ts) for ordinary Supabase queries. A table query goes through PostgREST to PostgreSQL. An RPC calls a named database function. Many actions therefore have no corresponding Next.js API endpoint.
-3. PostgreSQL checks table privileges and row-level security (RLS). Security-invoker views use the caller’s access. Security-definer functions can run with elevated privileges, so check their execute grants, caller checks and returned fields when changing them.
-4. Next.js [route handlers](src/app/api) handle operations requiring server credentials or an external service. The [server client](src/lib/supabase/server.ts) uses session cookies to act as the signed-in user.
+2. The [CRM service](src/lib/crm-service.ts) and [API client](src/lib/api/database.ts) send authenticated HTTPS requests to Fastify under /api/v1. Next.js renders the public share page and proxies /api/health.
+3. [Workspace operations](server/src/modules/workspace.ts) accept a fixed list of resources and functions. The API validates names, binds values, checks the active profile, sets a transaction-local user ID and assumes the authenticated role. The database enforces grants, row policies, constraints and transactional business functions. Public open_share runs as anon.
+4. [The installer](server/src/schema.ts) builds the local auth and storage schemas and reuses migrations 001 and 004–015. Run it only on a new PostgreSQL database. Supabase services and SDKs are not part of the running application.
 
 ## Data model
 
@@ -38,7 +38,7 @@ erDiagram
 
 | Table | Key and business fields | Meaning |
 | --- | --- | --- |
-| auth.users | id | Supabase Auth owns credentials and sessions. |
+| auth.users | id | Local identity and email activation. Node verifies password hashes in node_auth_credentials and issues bearer tokens. account_links stores only the digest and expiry of a pending activation. |
 | profiles | id matches auth.users.id, full_name, email, phone, avatar_url, role | Staff identity. A signup trigger creates the profile. |
 | map_project_access | user_id + project_id, can_edit | One membership per user and project. Editing is a separate flag. |
 | projects | id, name, city, location, status, description, featured_image | Development and its default presentation. |
@@ -86,13 +86,12 @@ dashboard_summary takes day_start and day_end from the reporting client. Compare
 
 ### Site visits and installment tracking
 
-Apply 015 once after 013. It renames the existing inbox view to crm_inbox and adds visit reminders through a replacement inbox view. No historical follow-up notes are converted. The new routes require a configured Supabase workspace.
+Migration 015 renames the existing inbox view to crm_inbox and adds visit reminders through a replacement inbox view. No historical follow-up notes are converted. The new routes require the Node API.
 
 - /visits reads visit_counts for month markers and visit_calendar for the selected day or upcoming appointments. Times are stored as timestamptz and displayed in the device time zone. Each site_visits row links lead_id, unit_id and agent. A director can host or select a rep assigned to both records. Reps can schedule their own visits. Access follows current assignments.
 - save_visit checks availability, overlapping times and the expected revision. It writes the visit and lead_activity event together. Completed, cancelled and no-show records are closed. The inbox includes scheduled visits starting within one hour and unresolved ones up to a day old. A new revision resets read status. Reminders stay in the portal.
 - /payments reads payment_accounts for confirmed bookings visible under booking policies. Only directors with project access can write. plan_payments creates one immutable schedule per booking. The installment key is (booking_id, seq). Monthly dates use the original due day clamped to month end. The last installment absorbs rounding. A verified token credit is stored on the first row and deducted once from the reserved price. A plan requires a positive remaining balance.
 - record_payment locks the booking and inserts a receipt linked to the installment by both key columns. References are unique across the workspace ignoring case and surrounding spaces. Partial payments are supported. Reversals, refunds and payment processing are outside this ledger. Cancelled bookings leave the active view while their records remain stored.
-- Run scripts/test-unit-map.mjs with PGlite for database regression tests. After a production build, scripts/test-operations.cjs uses Chrome with mocked Supabase responses to exercise the mobile forms.
 
 ### Client links and brochures
 
@@ -104,12 +103,15 @@ The response includes agent name, chosen contact, listing details, public image 
 
 | Endpoint | Behavior |
 | --- | --- |
-| POST /api/team/invite | Checks team_director with the caller session before using the server admin client to send a Supabase invitation. |
-| POST /api/nestai | Validates origin, JSON, action, session and role. Loads scoped context and calls Groq server-side. Rate limits are per running instance. |
-| GET /api/health | Performs a small leads read or reports mock mode. Success alone does not verify every permission. |
-| GET and POST /api/users | Local demo account persistence. Disabled when Supabase is configured. |
+| POST /api/v1/auth/signup, login, logout | Pending registration, password login and client sign-out. |
+| POST /api/v1/auth/invite, activate | Director-issued single-use verification links. Delivery is manual. Only pending accounts can activate. |
+| POST /api/v1/crm/:resource | Record reads, allowed mutations and named operations. Query limits default to 500 and cannot exceed 1,000. Use explicit ranges for larger lists. |
+| PUT /api/v1/files/* | Private image and video uploads. Keep server/uploads on a persistent volume. |
+| POST /api/v1/files/links, remove | Check storage policies before issuing short-lived links or removing unreferenced objects. |
+| POST /api/v1/nestai | Role-scoped context and Groq requests. |
+| GET /api/v1/health | Database readiness. |
 
-NestAI is a staff tool. [The handler](src/app/api/nestai/route.ts) sets the audience using the verified profile and action. [The assistant panel](src/components/nestai/Assistant.tsx) separates editable drafts from staff guidance.
+NestAI is a staff tool. [The handler](server/src/modules/assistant.ts) sets the audience using the verified profile and action. [The assistant panel](src/components/nestai/Assistant.tsx) separates editable drafts from staff guidance.
 
 | Action | What goes to Groq in addition to the task and user prompt |
 | --- | --- |
@@ -123,8 +125,4 @@ Free text goes to Groq. Leave out identifying details, credentials and confident
 
 ## Deployment and checks
 
-1. Configure NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY or NEXT_PUBLIC_SUPABASE_ANON_KEY. Missing configuration can select demo mode. Keep SUPABASE_SECRET_KEY or SUPABASE_SERVICE_ROLE_KEY for invitations and GROQ_API_KEY for NestAI exclusively on the server.
-2. Compare deployed migrations with the repository. Apply missing scripts in order to a test database first. Avoid rerunning existing function definitions blindly. Review legacy anonymous permissions from 002 and 003 before exposing a deployment.
-3. Migrations 001–003 set up the base and demo access, 004–007 cover mapping and staff permissions, 008–010 cover leads, media and reservations, and 011–014 add history, tasks, matching and sharing. Demo data scripts are separate.
-4. Test with a director, two reps and a signed-out browser. Reassign a unit and confirm the previous rep loses it. Check a lead from the other rep’s session. Confirm a revoked share returns no listings and anonymous NestAI requests fail.
-5. For SQLSTATE 42501, check the operation’s grants and RLS policies under the affected user. For 42723, compare the installed function signature and migration history. For missing RPCs, check deployment and PostgREST schema cache. Never put a service key in the browser to resolve access errors.
+See [setup, validation and cutover](README.md).

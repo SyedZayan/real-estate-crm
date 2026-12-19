@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { createClient } from '@/lib/supabase/client';
+import { createClient } from '@/lib/api/database';
 
 type DB = NonNullable<ReturnType<typeof createClient>>;
 export function useRows<T>(

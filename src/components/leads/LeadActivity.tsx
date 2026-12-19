@@ -1,9 +1,9 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { History, Phone, Mail, MessageCircle } from 'lucide-react';
-import { createClient } from '@/lib/supabase/client';
-import { isNodeApiMode } from '@/lib/api/client';
-import { nodeApi } from '@/lib/api';
+import { createClient } from '@/lib/api/database';
+
+
 import { Button } from '@/components/ui/button';
 import type { Lead } from '@/lib/types/crm';
 import { toast } from 'sonner';
@@ -35,14 +35,7 @@ function Entries({ id }: { id: string }) {
   useEffect(() => {
     const controller = new AbortController();
     async function load() {
-      if (isNodeApiMode()) {
-        const data = await nodeApi.leads.listActivity(id);
-        if (!controller.signal.aborted) {
-          setRows(data as EventRow[]);
-          setMore(false);
-        }
-        return;
-      }
+
       const client = createClient();
       if (!client) throw Error();
       let query = client
@@ -137,16 +130,7 @@ export function LeadActivity({ lead }: { lead: Lead & { notes: { id: string }[] 
     },
   ];
   async function log(channel: string) {
-    if (isNodeApiMode()) {
-      const mapped = channel.toLowerCase() as 'call' | 'whatsapp' | 'email' | 'sms';
-      try {
-        await nodeApi.leads.logContact(lead.id, mapped);
-        refresh((n) => n + 1);
-      } catch {
-        toast.error('Could not record the contact action.');
-      }
-      return;
-    }
+
     const client = createClient();
     if (!client) return;
     const { error } = await client.rpc('log_lead_contact', { target: lead.id, channel });

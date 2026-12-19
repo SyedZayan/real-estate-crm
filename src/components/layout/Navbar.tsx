@@ -31,11 +31,7 @@ import { toast } from 'sonner';
 export function Navbar() {
   const pathname = usePathname();
   const router = useRouter();
-  const [currentUser, setCurrentUser] = useState<Profile | null>(null);
-
-  useEffect(() => {
-    setCurrentUser(crmService.getCurrentUser());
-  }, []);
+  const currentUser = crmService.getCurrentUser();
 
   const handleLogout = async () => {
     await crmService.logout();
@@ -43,14 +39,7 @@ export function Navbar() {
     router.replace('/login');
   };
 
-  const handleResetData = () => {
-    crmService.resetDemo();
-    toast.info('Demo inventory, leads, and bookings have been reset to default state.');
-    window.dispatchEvent(new Event('crm-data-reset'));
-    setTimeout(() => {
-      window.location.reload();
-    }, 500);
-  };
+
 
   const navItems = [
     { href: '/', label: 'Dashboard', icon: LayoutDashboard },

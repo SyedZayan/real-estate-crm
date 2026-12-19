@@ -4,9 +4,9 @@ import { toast } from 'sonner';
 import dynamic from 'next/dynamic';
 import { Building2, MapPin, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { createClient } from '@/lib/supabase/client';
-import { isNodeApiMode } from '@/lib/api/client';
-import { nodeApi } from '@/lib/api';
+import { createClient } from '@/lib/api/database';
+
+
 import type { Lead } from '@/lib/types/crm';
 import type { Listing } from '@/components/properties/map/data';
 import { formatLeadBudget } from '@/lib/lead-budget';
@@ -51,43 +51,7 @@ export function Matches({
   useEffect(() => {
     const controller = new AbortController();
     async function load() {
-      if (isNodeApiMode()) {
-        const raw = (await nodeApi.leads.matchProperties(lead.id, page * 6)) as Array<{
-          unit: {
-            id: string;
-            unit_number: string;
-            listing_name: string | null;
-            area_sqft: number;
-            type: string;
-            price: number;
-          };
-          location: {
-            city: string;
-            neighborhood: string | null;
-            currency: string;
-            purpose: string;
-          };
-          project_name: string;
-        }>;
-        if (!controller.signal.aborted) {
-          setRows(
-            raw.map((m) => ({
-              unit_id: m.unit.id,
-              unit_number: m.unit.unit_number,
-              listing_name: m.unit.listing_name,
-              project: m.project_name,
-              city: m.location.city,
-              neighborhood: m.location.neighborhood,
-              area_sqft: m.unit.area_sqft,
-              type: m.unit.type,
-              price: m.unit.price,
-              currency: m.location.currency,
-              purpose: m.location.purpose,
-            })) as unknown as Listing[],
-          );
-        }
-        return;
-      }
+
       const client = createClient();
       if (!client) throw Error();
       const { data, error } = await client

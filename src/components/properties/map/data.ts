@@ -1,6 +1,6 @@
-import { createClient } from '@/lib/supabase/client';
-import { isNodeApiMode } from '@/lib/api/client';
-import { nodeApi } from '@/lib/api';
+import { createClient } from '@/lib/api/database';
+
+
 import type { PropertyUnit } from '@/lib/types/crm';
 
 export type Point = [number, number];
@@ -33,7 +33,7 @@ export type Filters = Record<string, string>;
 export const token = process.env.NEXT_PUBLIC_MAPBOX_TOKEN;
 export function db() {
   const client = createClient();
-  if (!client) throw Error('Connect Supabase to use mapped inventory.');
+  if (!client) throw Error('Connect the CRM to use mapped inventory.');
   return client;
 }
 export function money(row: Listing, compact = false) {
@@ -81,67 +81,10 @@ export async function search(
   polygon: Point[],
   signal: AbortSignal,
 ) {
-  if (isNodeApiMode()) {
-    const raw = (await nodeApi.projects.searchMapUnits({
-      ...(filters as Record<string, string | number | undefined>),
-      ...(bounds ?? {}),
-    })) as Array<{
-      unit: {
-        id: string;
-        unit_number: string;
-        listing_name: string | null;
-        type: string;
-        floor: number;
-        area_sqft: number;
-        price: number;
-        status: string;
-        assigned_to: string | null;
-      };
-      location: {
-        city: string;
-        neighborhood: string | null;
-        address: string | null;
-        lat: number;
-        lng: number;
-        currency: string;
-        purpose: string;
-        bedrooms: number | null;
-        bathrooms: number | null;
-        images: string[];
-      };
-      project_id: string;
-      project_name: string;
-      building_name: string;
-    }>;
 
-    return raw.map((item) => ({
-      unit_id: item.unit.id,
-      unit_number: item.unit.unit_number,
-      listing_name: item.unit.listing_name,
-      project_id: item.project_id,
-      project: item.project_name,
-      building: item.building_name,
-      city: item.location.city,
-      neighborhood: item.location.neighborhood,
-      address: item.location.address,
-      lat: item.location.lat,
-      lng: item.location.lng,
-      currency: item.location.currency,
-      purpose: item.location.purpose,
-      bedrooms: item.location.bedrooms,
-      bathrooms: item.location.bathrooms,
-      images: item.location.images,
-      area_sqft: item.unit.area_sqft,
-      type: item.unit.type,
-      price: item.unit.price,
-      status: item.unit.status,
-      floor: item.unit.floor,
-      assigned_to: item.unit.assigned_to,
-    })) as unknown as Listing[];
-  }
   const client = db();
   const { data: session } = await client.auth.getSession();
-  if (!session.session) throw Error('Sign in with your Supabase account to view mapped properties.');
+  if (!session.session) throw Error('Sign in with your CRM account to view mapped properties.');
   const results: Listing[] = [];
   const args = {
     filters,

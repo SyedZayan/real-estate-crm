@@ -7,7 +7,7 @@ export function createPgPool(): Pool {
   }
   return new Pool({
     connectionString: env.DATABASE_URL,
-    ssl: env.DATABASE_SSL ? { rejectUnauthorized: false } : undefined,
+    ssl: env.DATABASE_SSL ? { rejectUnauthorized: true } : undefined,
     max: 15,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 5_000,

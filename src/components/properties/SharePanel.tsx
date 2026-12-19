@@ -3,9 +3,9 @@ import { useEffect, useState } from 'react';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { createClient } from '@/lib/supabase/client';
-import { isNodeApiMode } from '@/lib/api/client';
-import { nodeApi } from '@/lib/api';
+import { createClient } from '@/lib/api/database';
+
+
 import { toast } from 'sonner';
 
 type Row = { token: string; title: string; opens: number; expires_at: string };
@@ -26,18 +26,7 @@ export default function SharePanel({
   const [page, setPage] = useState(0);
   const url = (key: string) => location.origin + '/share/' + key;
   useEffect(() => {
-    if (isNodeApiMode()) {
-      nodeApi.team
-        .listShares()
-        .then((rows) => {
-          const active = (rows as Array<Row & { revoked_at: string | null }>).filter(
-            (r) => !r.revoked_at && new Date(r.expires_at).getTime() > Date.now(),
-          );
-          setLinks(active);
-        })
-        .catch(() => setError('Unable to load links. Check sharing access.'));
-      return;
-    }
+
     const client = createClient();
     if (!client) return;
     const controller = new AbortController();
@@ -62,25 +51,7 @@ export default function SharePanel({
     const f = new FormData(e.currentTarget);
     setBusy(true);
     setError('');
-    if (isNodeApiMode()) {
-      try {
-        const res = (await nodeApi.team.createShare({
-          units: ids,
-          title: String(f.get('caption') || 'Property Shortlist'),
-          contact: String(f.get('phone') || '').replace(/\D/g, '') || 'N/A',
-          days: (Number(f.get('days')) as 1 | 3 | 7) || 3,
-        })) as { share: { token: string } };
-        setLatest(res.share.token);
-        setPage(0);
-        clear();
-        refresh((n) => n + 1);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Unable to create link.');
-      } finally {
-        setBusy(false);
-      }
-      return;
-    }
+
     const result = await createClient()?.rpc('make_share', {
       selection: ids,
       caption: f.get('caption'),
@@ -101,19 +72,7 @@ export default function SharePanel({
   }
   async function revoke(token: string) {
     setBusy(true);
-    if (isNodeApiMode()) {
-      try {
-        await nodeApi.team.revokeShare(token);
-        if (token === latest) setLatest('');
-        refresh((n) => n + 1);
-        toast.success('Access revoked');
-      } catch {
-        setError('Could not revoke the link.');
-      } finally {
-        setBusy(false);
-      }
-      return;
-    }
+
     const r = await createClient()
       ?.from('client_shares')
       .update({ revoked_at: new Date().toISOString() })

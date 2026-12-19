@@ -2,9 +2,9 @@
 import { useEffect, useState } from 'react';
 import { Bell, Check, CheckCheck, CalendarClock, UserPlus, Building2, ArrowRight } from 'lucide-react';
 import Link from 'next/link';
-import { createClient } from '@/lib/supabase/client';
-import { isNodeApiMode } from '@/lib/api/client';
-import { nodeApi } from '@/lib/api';
+import { createClient } from '@/lib/api/database';
+
+
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
@@ -26,45 +26,15 @@ export function ReminderBell() {
   const [saving, setSaving] = useState(false);
   const [revision, refresh] = useState(0);
   useEffect(() => {
-    const useNode = isNodeApiMode();
-    const client = useNode ? null : createClient();
-    if (!useNode && !client) return;
+
+    const client = createClient();
+    if (!client) return;
     let active = true,
       running = false;
     async function load() {
-      if ((!useNode && !client) || document.hidden || running) return;
+      if ((!client) || document.hidden || running) return;
       running = true;
-      if (useNode) {
-        try {
-          const res = await nodeApi.operations.listInbox();
-          if (!active) return;
-          setFailed(false);
-          if (open) {
-            const mapped = (res.items as Array<{
-              notice: string;
-              title: string;
-              lead_id: string;
-              due_at: string;
-              unread: boolean;
-            }>).map((item) => ({
-              notice: item.notice,
-              title: item.title,
-              person: item.title.split(':')[0] || 'Lead',
-              at_time: item.due_at,
-              unread: item.unread,
-              lead_id: item.lead_id,
-            }));
-            setItems(mapped);
-          } else {
-            setCount(res.unread_count);
-          }
-        } catch {
-          if (active) setFailed(true);
-        } finally {
-          running = false;
-        }
-        return;
-      }
+
       const { count, data, error } = open
         ? await client!
             .from('inbox')
@@ -96,19 +66,7 @@ export function ReminderBell() {
   async function read(rows: Notice[]) {
     if (saving) return;
     setSaving(true);
-    if (isNodeApiMode()) {
-      try {
-        await Promise.all(
-          rows.filter((n) => n.unread).map((n) => nodeApi.operations.markNoticeRead(n.notice)),
-        );
-        refresh((n) => n + 1);
-      } catch {
-        toast.error('Unable to mark notifications read.');
-      } finally {
-        setSaving(false);
-      }
-      return;
-    }
+
     const result = await createClient()
       ?.from('notice_reads')
       .upsert(

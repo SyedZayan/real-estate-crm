@@ -6,9 +6,9 @@ import { DashboardShell } from '@/components/layout/DashboardShell';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogTitle, DialogDescription, DialogContent } from '@/components/ui/dialog';
-import { createClient } from '@/lib/supabase/client';
-import { isNodeApiMode } from '@/lib/api/client';
-import { nodeApi } from '@/lib/api';
+import { createClient } from '@/lib/api/database';
+
+
 import { toast } from 'sonner';
 
 type Task = {
@@ -50,50 +50,7 @@ export default function FollowUps() {
   useEffect(() => {
     const controller = new AbortController();
     async function load() {
-      if (isNodeApiMode()) {
-        const items = (await nodeApi.operations.listFollowUps()) as Array<{
-          id: string;
-          lead_id: string;
-          note: string;
-          task_type: string | null;
-          follow_up_date: string | null;
-          completed_at: string | null;
-          lead: { first_name: string; last_name: string; phone: string; stage: string };
-        }>;
-        const now = new Date();
-        const start = tab === 'Calendar' ? new Date(day + 'T00:00') : new Date();
-        start.setHours(0, 0, 0, 0);
-        const end = new Date(start);
-        end.setDate(start.getDate() + 1);
-        const done = tab === 'Completed';
-        const filtered = items.filter((item) => {
-          if (kind && item.task_type !== kind) return false;
-          if (done) return Boolean(item.completed_at);
-          if (item.completed_at || !item.follow_up_date) return false;
-          const t = new Date(item.follow_up_date).getTime();
-          if (tab === 'Overdue') return t < now.getTime();
-          if (tab === 'Upcoming') return t >= end.getTime();
-          return t >= start.getTime() && t < end.getTime();
-        });
-        if (!controller.signal.aborted) {
-          setAsOf(now.getTime());
-          setRows(
-            filtered.map((item) => ({
-              id: item.id,
-              lead_id: item.lead_id,
-              note: item.note,
-              task_type: item.task_type ?? 'Follow-up',
-              follow_up_date: item.follow_up_date ?? '',
-              completed_at: item.completed_at,
-              person: `${item.lead.first_name} ${item.lead.last_name}`.trim(),
-              phone: item.lead.phone,
-              stage: item.lead.stage,
-            })) as never,
-          );
-          setError(false);
-        }
-        return;
-      }
+
       const client = createClient();
       if (!client) throw Error();
       const now = new Date();
@@ -141,25 +98,7 @@ export default function FollowUps() {
     const due = move ? new Date(String(new FormData(e.currentTarget).get('due'))) : null;
     if (due && !(due.getTime() > Date.now())) return toast.error('Choose a future time.');
     setSaving(true);
-    if (isNodeApiMode()) {
-      try {
-        await nodeApi.operations.updateFollowUp(task.id, {
-          expected_follow_up_date: task.follow_up_date,
-          next_follow_up_date: due?.toISOString() ?? null,
-          is_completed: !move,
-        });
-        toast.success(move ? 'Follow-up rescheduled' : 'Follow-up completed');
-        setDialog(undefined);
-        restart();
-        window.dispatchEvent(new Event('crm-reminders'));
-      } catch (err) {
-        toast.error(err instanceof Error ? err.message : 'Unable to update follow-up.');
-        refresh((r) => r + 1);
-      } finally {
-        setSaving(false);
-      }
-      return;
-    }
+
     const result = await createClient()?.rpc('change_follow_up', {
       task: task.id,
       expected: task.follow_up_date,

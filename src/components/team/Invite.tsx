@@ -1,3 +1,4 @@
+import { apiRequest } from '@/lib/api/client';
 import { useRef, useState } from 'react';
 import { Check, Copy, ExternalLink, Link2, Mail } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -10,12 +11,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { gmailDraft, registrationLink } from '@/lib/registration-link';
+import { gmailDraft } from '@/lib/registration-link';
 
 export function Invite({
   close,
   saved,
-  direct,
 }: {
   close: () => void;
   saved: () => void;
@@ -30,14 +30,21 @@ export function Invite({
   const field = useRef<HTMLInputElement>(null);
   const local = link && /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])$/.test(link.hostname);
 
-  function generate(event: React.FormEvent<HTMLFormElement>) {
+  async function generate(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     fail('');
     setCopied(false);
     try {
-      setLink(registrationLink(name, email, window.location.origin));
+      start(true);
+      const { token } = await apiRequest<{ token: string }>('/auth/invite', {
+        method: 'POST',
+        body: JSON.stringify({ name, email }),
+      });
+      setLink(new URL('/login#activate=' + token, window.location.origin));
     } catch {
-      fail('Check the CRM web address before generating a link.');
+      fail('Could not issue link. Check the email and existing member status.');
+    } finally {
+      start(false);
     }
   }
 
@@ -53,33 +60,14 @@ export function Invite({
     }
   }
 
-  async function sendDirectly() {
-    start(true);
-    fail('');
-    try {
-      const response = await fetch('/api/team/invite', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, email }),
-      });
-      const result = await response.json();
-      if (!response.ok || !result.sent) {
-        fail(result.error || 'Could not send invitation.');
-        return;
-      }
-      saved();
-    } catch {
-      fail('Invitation could not be confirmed. Refresh the team before retrying.');
-    } finally {
-      start(false);
-    }
-  }
-
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !busy) close();
+        if (!open && !busy) {
+          if (link) saved();
+          else close();
+        }
       }}
     >
       <DialogContent className="sm:max-w-md">
@@ -120,7 +108,7 @@ export function Invite({
               <Button variant="outline" type="button" onClick={close}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={!name.trim() || !email.trim()}>
+              <Button type="submit" disabled={busy || !name.trim() || !email.trim()}>
                 <Link2 /> Generate link
               </Button>
             </DialogFooter>
@@ -165,7 +153,7 @@ export function Invite({
                 onFocus={(e) => e.currentTarget.select()}
               />
               <p className="text-xs text-muted-foreground">
-                This link includes the name and email above. Share it only with this person.
+                Send this single-use link only to the listed email. It expires in 24 hours.
               </p>
             </div>
             {local && (
@@ -173,8 +161,8 @@ export function Invite({
                 role="status"
                 className="rounded-lg bg-amber-500/10 p-3 text-xs leading-5 text-amber-800 dark:text-amber-200"
               >
-                This link works only on this computer. For another device, generate it from the deployed
-                CRM.
+                This link works only on this computer. For another device, generate it from the
+                deployed CRM.
               </p>
             )}
             <div className="grid gap-2 sm:grid-cols-[auto_1fr]">
@@ -198,12 +186,7 @@ export function Invite({
               </Button>
             </div>
             <DialogFooter>
-              {direct && (
-                <Button variant="ghost" disabled={busy} onClick={sendDirectly}>
-                  {busy ? 'Sending…' : 'Send via Supabase'}
-                </Button>
-              )}
-              <Button variant="secondary" disabled={busy} onClick={close}>
+              <Button variant="secondary" disabled={busy} onClick={saved}>
                 Done
               </Button>
             </DialogFooter>

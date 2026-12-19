@@ -14,9 +14,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { createClient } from '@/lib/supabase/client';
-import { isNodeApiMode } from '@/lib/api/client';
-import { nodeApi } from '@/lib/api';
+import { createClient } from '@/lib/api/database';
+
+
 import type { PropertyUnit } from '@/lib/types/crm';
 
 export type Rep = { project_id: string; rep_id: string; rep_name: string };
@@ -40,28 +40,7 @@ export function ListingEditor({ id, close, saved, locate }: Props) {
     const controller = new AbortController();
     const client = createClient();
     async function load() {
-      if (isNodeApiMode()) {
-        const [units, buildings, repsList] = await Promise.all([
-          nodeApi.projects.listUnits(),
-          nodeApi.projects.listBuildings(),
-          nodeApi.team.listReps(),
-        ]);
-        const found = units.find((u) => u.id === id);
-        if (!found) throw Error();
-        const building = buildings.find((b) => b.id === found.building_id);
-        if (controller.signal.aborted) return;
-        setUnit({ ...found, building });
-        setMedia(found.media ?? []);
-        setStatus(found.status);
-        setReps(
-          (repsList as Array<{ id: string; full_name: string }>).map((r) => ({
-            id: r.id,
-            full_name: r.full_name,
-            project_id: building?.project_id ?? '',
-          })),
-        );
-        return;
-      }
+
       if (!client) throw Error();
       const [record, team] = await Promise.all([
         client
@@ -88,8 +67,8 @@ export function ListingEditor({ id, close, saved, locate }: Props) {
 
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const client = isNodeApiMode() ? null : createClient();
-    if ((!isNodeApiMode() && !client) || !unit) return;
+    const client = createClient();
+    if ((!client) || !unit) return;
     const data = new FormData(event.currentTarget);
     setBusy(true);
     setError('');
@@ -101,18 +80,7 @@ export function ListingEditor({ id, close, saved, locate }: Props) {
         setProgress,
         async (files) => {
           const changed = files.join() !== (unit.media ?? []).join();
-          if (isNodeApiMode()) {
-            const updated = await nodeApi.projects.editListing(id, {
-              expected_updated_at: unit.updated_at,
-              listing_name: String(data.get('title')).trim(),
-              price: Number(data.get('price')),
-              assigned_to: data.get('rep') || null,
-            });
-            if (changed) {
-              await nodeApi.projects.editMedia(id, updated.updated_at, files);
-            }
-            return;
-          }
+
           const { error } = await client!.rpc(changed ? 'edit_listing_media' : 'edit_listing', {
             ...(changed ? { files } : {}),
             target: id,

@@ -1,7 +1,11 @@
+import {registerActivation} from './modules/activation.js';
+import {registerWorkspace} from './modules/workspace.js';
+import {registerFiles} from './modules/files.js';
+import {registerAssistant} from './modules/assistant.js';
 import cors from '@fastify/cors';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
-import Fastify from 'fastify';
+import Fastify, { LogController } from 'fastify';
 import {
   jsonSchemaTransform,
   serializerCompiler,
@@ -60,9 +64,11 @@ import { PostgresPaymentsRepository } from './modules/payments/payments.postgres
 import { PaymentsService } from './modules/payments/payments.service.js';
 import { createPaymentsRoutes } from './modules/payments/payments.routes.js';
 
-export async function buildApp() {
+export async function buildApp(testPool?:import("pg").Pool) {
   const app = Fastify({
     logger: env.NODE_ENV !== 'test',
+    logController: new LogController({disableRequestLogging:true}),
+    routerOptions: {maxParamLength: 512},
   });
 
   app.setValidatorCompiler(validatorCompiler);
@@ -98,8 +104,8 @@ export async function buildApp() {
     routePrefix: '/docs',
   });
 
-  const isPostgres = env.DATA_MODE === 'postgres';
-  const pool = isPostgres ? createPgPool() : null;
+  const isPostgres = !!testPool || env.DATA_MODE === 'postgres';
+  const pool = isPostgres ? testPool ?? createPgPool() : null;
   const db = isPostgres ? null : new MemoryDatabase();
 
   if (pool) {
@@ -144,8 +150,18 @@ export async function buildApp() {
 
   await app.register(
     async (v1) => {
-      await v1.register(healthRoutes);
+      if(!pool) await v1.register(healthRoutes);
       await v1.register(createAuthRoutes(authService));
+      if(pool){
+        v1.get('/health',async(_,reply)=>{
+          try{await pool.query("select id from public.node_auth_credentials c join public.profiles p on p.id=c.user_id limit 0");return {status:'ok',mode:'postgres'}}
+          catch{return reply.code(503).send({status:'unavailable'})}
+        });
+        registerWorkspace(v1,pool);registerActivation(v1,pool);
+        registerFiles(v1,pool);
+        registerAssistant(v1,pool);
+        return;
+      }
       await v1.register(createTeamRoutes(teamService));
       await v1.register(createProjectsRoutes(projectsService));
       await v1.register(createMapRoutes(mapService));

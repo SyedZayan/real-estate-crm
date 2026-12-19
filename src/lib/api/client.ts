@@ -1,9 +1,5 @@
 const TOKEN_STORAGE_KEY = 'nestcrm_node_api_token';
 
-export function isNodeApiMode(): boolean {
-  return process.env.NEXT_PUBLIC_BACKEND_MODE === 'node_api';
-}
-
 export function getApiBaseUrl(): string {
   return (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1').replace(/\/+$/, '');
 }
@@ -44,6 +40,7 @@ export async function apiRequest<T>(
   if (!headers.has('Content-Type') && rest.body !== undefined) {
     headers.set('Content-Type', 'application/json');
   }
+  const tokenUsed = auth ? getApiToken() : null;
   if (auth) {
     const token = getApiToken();
     if (token) {
@@ -58,6 +55,15 @@ export async function apiRequest<T>(
 
   const payload = await res.json().catch(() => null);
   if (!res.ok) {
+    if (
+      auth &&
+      res.status === 401 &&
+      typeof window !== 'undefined' &&
+      getApiToken() === tokenUsed
+    ) {
+      setApiToken(null);
+      if (location.pathname !== '/login') location.assign('/login');
+    }
     throw new ApiClientError(
       res.status,
       payload?.error || `Request failed (${res.status})`,
