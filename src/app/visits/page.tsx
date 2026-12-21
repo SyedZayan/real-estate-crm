@@ -1,4 +1,5 @@
 'use client';
+import {can} from '@/lib/permissions';
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { ChevronLeft, ChevronRight, Plus, MapPin, CalendarDays } from 'lucide-react';
@@ -344,7 +345,7 @@ export default function Visits() {
         >
           Upcoming
         </Button>
-        <Button className="sm:ml-auto" onClick={() => setEdit(null)}>
+        <Button className="sm:ml-auto" disabled={!can('visits')} onClick={() => setEdit(null)}>
           <Plus />
           Schedule visit
         </Button>
@@ -439,7 +440,7 @@ export default function Visits() {
                 </p>
                 {v.outcome && <p>{v.outcome}</p>}
                 {v.status === 'Scheduled' && (
-                  <Button variant="outline" size="sm" onClick={() => setEdit(v)}>
+                  <Button variant="outline" size="sm" disabled={!can('visits')} onClick={() => setEdit(v)}>
                     Manage visit
                   </Button>
                 )}

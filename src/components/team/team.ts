@@ -41,7 +41,7 @@ export async function loadDirectory(signal: AbortSignal): Promise<Directory> {
     throw Error('Check the team service and director access.');
   if (members.error || projects.error)
     throw Error('Unable to load the team. Check your connection and team permissions.');
-  if (!members.data?.length) throw Error('You need director access to an editable project.');
+  if (!members.data?.length) throw Error('This office has no projects you can manage. Check your office or ask a director for project access.');
   const units: Unit[] = [];
   for (;;) {
     const { data, error } = await db

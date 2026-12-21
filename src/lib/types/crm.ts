@@ -1,6 +1,7 @@
 export type UserRole = 'admin' | 'sales_rep' | 'pending' | 'inactive';
 
 export interface Profile {
+  disabled_actions?: string[];
   id: string;
   email: string;
   full_name: string;
@@ -114,7 +115,7 @@ export interface PropertyUnit {
   media_cover?: string | null;
   listing_name?: string | null;
   assigned_to?: string | null;
-  unit_locations?: { currency: string } | null;
+  unit_locations?: { currency: string; purpose?: "Rent" | "Sale" } | null;
   id: string;
   building_id: string;
   unit_number: string;

@@ -1,4 +1,5 @@
-import { apiRequest } from '@/lib/api/client';
+import { useBrand } from '@/lib/branding';
+import { workspace, apiRequest } from '@/lib/api/client';
 import { useRef, useState } from 'react';
 import { Check, Copy, ExternalLink, Link2, Mail } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -21,6 +22,7 @@ export function Invite({
   saved: () => void;
   direct: boolean;
 }) {
+  const identity = useBrand();
   const [busy, start] = useState(false);
   const [error, fail] = useState('');
   const [name, setName] = useState('');
@@ -40,7 +42,12 @@ export function Invite({
         method: 'POST',
         body: JSON.stringify({ name, email }),
       });
-      setLink(new URL('/login#activate=' + token, window.location.origin));
+      setLink(
+        new URL(
+          '/login?w=' + encodeURIComponent(workspace()) + '#activate=' + token,
+          window.location.origin,
+        ),
+      );
     } catch {
       fail('Could not issue link. Check the email and existing member status.');
     } finally {
@@ -75,8 +82,8 @@ export function Invite({
           <DialogTitle>{link ? 'Registration link ready' : 'Invite a representative'}</DialogTitle>
           <DialogDescription>
             {link
-              ? 'Copy the link or open a draft in Gmail. Review the sender and recipient before sending.'
-              : 'Create a personal registration link. You’ll approve project access after email verification.'}
+              ? 'Send this private link to the person below. After they choose a password, approve them in Team Management.'
+              : 'Enter their name and work email. You’ll get a private link to share.'}
           </DialogDescription>
         </DialogHeader>
         {!link ? (
@@ -179,7 +186,11 @@ export function Invite({
               </Button>
               <Button
                 onClick={() =>
-                  window.open(gmailDraft(name, email, link.href), '_blank', 'noopener,noreferrer')
+                  window.open(
+                    gmailDraft(name, email, link.href, identity),
+                    '_blank',
+                    'noopener,noreferrer',
+                  )
                 }
               >
                 <Mail /> Compose in Gmail <ExternalLink />

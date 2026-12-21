@@ -1,4 +1,5 @@
 'use client';
+import {workspace} from '@/lib/api/client';
 
 import React, { useState, useEffect } from 'react';
 import { crmService } from '@/lib/crm-service';
@@ -51,6 +52,7 @@ export function AppHeader({ title, subtitle, actionButton, onMenuClick }: AppHea
         </button>
         {title ? (
           <div className="min-w-0 flex-1">
+            {workspace()!=='main'&&<p className="truncate text-xs font-semibold text-primary">Workspace · {workspace()}</p>}
             <h1 className="text-lg sm:text-2xl lg:text-3xl font-bold tracking-tight text-foreground leading-tight truncate">
               {title}
             </h1>
@@ -60,7 +62,7 @@ export function AppHeader({ title, subtitle, actionButton, onMenuClick }: AppHea
           <div className="flex items-center gap-2 text-xs text-muted-foreground min-w-0">
             <span className="font-semibold text-foreground">NestCRM</span>
             <span>/</span>
-            <span className="text-foreground truncate">Workspace</span>
+            <span className="text-foreground truncate">{workspace()==='main'?'Workspace':workspace()}</span>
           </div>
         )}
         {/* Mobile theme toggle next to title */}

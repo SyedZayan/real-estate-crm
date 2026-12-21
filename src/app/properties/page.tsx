@@ -1,9 +1,13 @@
 'use client';
+import { useLive } from '@/lib/live';
+import {can} from '@/lib/permissions';
 
 import React, { useState, useEffect, Suspense, useCallback } from 'react';
 import { MediaPicker, InventoryMedia } from '@/components/properties/UnitMedia';
 import { saveWithMedia, type MediaItem } from '@/lib/unit-upload';
 import dynamic from 'next/dynamic';
+import Link from 'next/link';
+import { FileText as DocumentIcon } from 'lucide-react';
 
 const SharePanel = dynamic(() => import('@/components/properties/SharePanel'), { ssr: false });
 const Explorer = dynamic(() => import('@/components/properties/map/Explorer'), {
@@ -20,8 +24,7 @@ import { DashboardShell } from '@/components/layout/DashboardShell';
 import { BookingModal } from '@/components/bookings/BookingModal';
 import { ListingEditor, type Rep } from '@/components/properties/ListingEditor';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Card, CardContent } from '@/components/ui/card';
+
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
@@ -34,16 +37,50 @@ import {
 } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select';
 import { toast } from 'sonner';
-import { CheckCircle, XCircle, Filter, BookmarkCheck, Layers, MapPin, Plus } from 'lucide-react';
+import {
+  Bookmark,
+  Building2,
+  ChevronRight,
+  LayoutGrid,
+  Layers,
+  Link2,
+  List,
+  LockKeyhole,
+  MapPin,
+  Maximize2,
+  Pencil,
+  Plus,
+  Search,
+  X,
+} from 'lucide-react';
 
 function PropertiesContent() {
   const [sharing, setSharing] = useState(false);
   const [picks, pick] = useState<string[]>([]);
-  const [explore, setExplore] = useState(false);
+  const [mode, setMode] = useState<'units' | 'projects' | 'map'>('units');
+  const explore = mode === 'map';
+  const [layout, setLayout] = useState<'grid' | 'list'>('grid');
+  const [search, setSearch] = useState('');
+  const [term, setTerm] = useState('');
+  const [projectQuery, setProjectQuery] = useState('');
+  const [total, setTotal] = useState(0);
+  const [busy, setBusy] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [page, setPage] = useState(0);
+  const pageSize = 24;
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setPage(0);
+      setTerm(search.trim());
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [search]);
   const [listingId, setListingId] = useState('');
+  const live = useLive('inventory');
   const [revision, setRevision] = useState(0);
   const [reps, setReps] = useState<Rep[]>([]);
   const [editing, setEditing] = useState<PropertyUnit>();
+  const [canCreateProperty, setCanCreateProperty] = useState(false);
   const [editableProjects, setEditableProjects] = useState(new Set<string>());
   useEffect(() => {
     const client = createClient();
@@ -68,12 +105,18 @@ function PropertiesContent() {
         setEditableProjects(
           new Set(grants.data?.map((row: { project_id: string }) => row.project_id)),
         );
+        if (grants.data?.length) setCanCreateProperty(true);
+        else {
+          const director = await client.rpc('team_director').abortSignal(controller.signal);
+          if (controller.signal.aborted) return;
+          setCanCreateProperty(director.data === true);
+        }
         const { data } = await client.rpc('listing_reps').abortSignal(controller.signal);
         if (data && !controller.signal.aborted) setReps(data);
       }
     });
     return () => controller.abort();
-  }, []);
+  }, [live]);
   const [projects, setProjects] = useState<
     (Project & { building_count: number; unit_count: number })[]
   >([]);
@@ -107,32 +150,75 @@ function PropertiesContent() {
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
   const [selectedUnitForBooking, setSelectedUnitForBooking] = useState<PropertyUnit | null>(null);
 
-  const [page, setPage] = useState(0);
   const [more, setMore] = useState(false);
   const currentLoad = React.useRef(0);
-  const loadProperties = useCallback(async () => {
-    const revision = ++currentLoad.current;
-    const [pList, bList, uList] = await Promise.all([
-      crmService.getProjects(),
-      crmService.getBuildings(),
-      crmService.getUnits({
-        projectId: selectedProjectId,
-        status: statusFilter,
-        type: typeFilter,
-        offset: page * 48,
-        limit: 49,
-      }),
-    ]);
-    if (revision !== currentLoad.current) return;
-    setMore(uList.length > 48);
-    setProjects(pList);
-    setBuildings(bList);
-    setUnits(uList.slice(0, 48));
-  }, [selectedProjectId, statusFilter, typeFilter, page]);
+  const loadDirectory = useCallback(async () => {
+    const [p, b] = await Promise.all([crmService.getProjects(), crmService.getBuildings()]);
+    setProjects(p);
+    setBuildings(b);
+  }, []);
+  const loadProperties = useCallback(
+    async (refresh = true) => {
+      const revision = ++currentLoad.current;
+      setBusy(true);
+      setFailed(false);
+      try {
+        const [uList] = await Promise.all([
+          crmService.getUnits({
+            projectId: selectedProjectId,
+            status: statusFilter,
+            type: typeFilter,
+            search: term,
+            offset: page * pageSize,
+            limit: pageSize,
+            onCount: (n) => {
+              if (revision === currentLoad.current) {
+                setTotal(n);
+                setMore(n > (page + 1) * pageSize);
+                if (n <= page * pageSize && page > 0)
+                  setPage(Math.max(0, Math.ceil(n / pageSize) - 1));
+              }
+            },
+          }),
+          refresh ? loadDirectory() : null,
+        ]);
+        if (revision === currentLoad.current) setUnits(uList);
+      } catch {
+        if (revision === currentLoad.current) setFailed(true);
+      } finally {
+        if (revision === currentLoad.current) setBusy(false);
+      }
+    },
+    [selectedProjectId, statusFilter, typeFilter, page, term, loadDirectory],
+  );
 
   useEffect(() => {
-    void Promise.resolve().then(loadProperties);
-  }, [loadProperties]);
+    void Promise.resolve().then(loadDirectory);
+  }, [loadDirectory, live]);
+  useEffect(() => {
+    void Promise.resolve().then(() => loadProperties(false));
+  }, [loadProperties, live]);
+
+  function resetFilters(project = 'All') {
+    setPage(0);
+    setSearch('');
+    setTerm('');
+    setSelectedProjectId(project);
+    setStatusFilter('All');
+    setTypeFilter('All');
+  }
+  function changePage(n: number) {
+    setPage(n);
+    window.scrollTo({ top: 0 });
+  }
+  const filtered =
+    !!search || selectedProjectId !== 'All' || typeFilter !== 'All' || statusFilter !== 'All';
+  const visibleProjects = projects.filter((p) =>
+    [p.name, p.location, p.city]
+      .join(' ')
+      .toLowerCase()
+      .includes(projectQuery.trim().toLowerCase()),
+  );
 
   const handleBookUnit = (unit: PropertyUnit) => {
     setSelectedUnitForBooking(unit);
@@ -159,8 +245,8 @@ function PropertiesContent() {
     setPropertyLocation('');
     setPropertyCity('');
     setPropertyStatus('Under Construction');
-    setPropertyBuildingName('');
-    setPropertyTotalFloors('');
+    setPropertyBuildingName('Main building');
+    setPropertyTotalFloors('1');
   };
 
   const handleCreateProperty = async (event: React.FormEvent) => {
@@ -197,7 +283,9 @@ function PropertiesContent() {
           }),
       );
       if (createClient()) setEditableProjects((previous) => new Set([...previous, created.id]));
-      toast.success('Property added successfully.');
+      resetFilters(created.id);
+      setMode('units');
+      toast.success('Property added. Select Add Unit to list a unit here.');
       setIsAddPropertyModalOpen(false);
       resetAddPropertyForm();
       await loadProperties();
@@ -264,14 +352,11 @@ function PropertiesContent() {
     }
   };
 
-  const availableCount = units.filter((u) => u.status === 'Available').length;
-  const bookedCount = units.filter((u) => u.status === 'Booked').length;
   const addUnitBuildings = buildings.filter((building) => building.project_id === addProjectId);
 
   const inventoryActions = (
     <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap w-full sm:w-auto">
       <Button
-        disabled={!!createClient() && !editableProjects.size}
         onClick={() => {
           resetAddPropertyForm();
           setIsAddPropertyModalOpen(true);
@@ -284,7 +369,7 @@ function PropertiesContent() {
         Add Property
       </Button>
       <Button
-        disabled={!!createClient() && !editableProjects.size}
+        disabled={!editableProjects.size || !buildings.some(b => editableProjects.has(b.project_id))}
         onClick={openAddUnitModal}
         size="sm"
         className="h-9 rounded-full bg-primary text-primary-foreground px-4 font-semibold text-xs flex-1 sm:flex-none items-center justify-center gap-1.5 shadow-2xs flex whitespace-nowrap"
@@ -298,28 +383,40 @@ function PropertiesContent() {
   return (
     <DashboardShell
       title="Inventory & Units"
-      subtitle="View developments, monitor unit occupancy, and allocate inventory seamlessly."
+      subtitle="Manage listings, availability and reservations."
     >
       <div className="space-y-5 sm:space-y-6">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <div className="min-w-0">
-            <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
-              Property Inventory
-            </h2>
-            <p className="text-xs sm:text-sm text-muted-foreground mt-1">
-              Browse projects, towers, floor inventory, and unit reservation status.
-            </p>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <nav
+            aria-label="Inventory views"
+            className="inline-flex rounded-xl border bg-card p-1 shadow-xs"
+          >
+            {(
+              [
+                ['units', 'Units', LayoutGrid],
+                ['projects', 'Projects', Building2],
+                ['map', 'Map', MapPin],
+              ] as const
+            ).map(([key, label, Icon]) => (
+              <button
+                key={key}
+                aria-pressed={key === mode}
+                onClick={() => setMode(key)}
+                className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground hover:bg-muted aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+              >
+                <Icon size={16} />
+                {label}
+              </button>
+            ))}
+          </nav>
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" className="rounded-full" onClick={() => setExplore(!explore)}>
-              {explore ? <Layers /> : <MapPin />} {explore ? 'Inventory' : 'Map view'}
-            </Button>
-            {!explore && (
+            {can('share')&&!explore && (
               <Button variant="outline" className="rounded-full" onClick={() => setSharing(true)}>
+                <Link2 size={16} />
                 Client links {picks.length > 0 && '(' + picks.length + ')'}
               </Button>
             )}
-            {!explore && inventoryActions}
+            {!explore && canCreateProperty && inventoryActions}
           </div>
         </div>
 
@@ -352,354 +449,461 @@ function PropertiesContent() {
           />
         )}
         {explore ? (
-          <Explorer edit={setListingId} editable={editableProjects} revision={revision} />
-        ) : (
-          <>
-            {/* Master Projects Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
-              {projects.map((proj) => {
-                const isSelected = selectedProjectId === proj.id;
-                return (
-                  <div
-                    key={proj.id}
-                    onClick={() => {
-                      setPage(0);
-                      setSelectedProjectId(isSelected ? 'All' : proj.id);
-                    }}
-                    className={`group relative overflow-hidden rounded-2xl border p-5 transition-all duration-200 cursor-pointer ${
-                      isSelected
-                        ? 'border-foreground bg-card shadow-sm'
-                        : 'border-border/70 bg-card hover:border-foreground/20 hover:shadow-2xs'
-                    }`}
-                  >
-                    {proj.featured_image === '/karachi-demo.webp' && (
-                      <div
-                        className="mb-3 h-28 rounded-xl bg-cover bg-center"
-                        style={{ backgroundImage: 'url(/karachi-demo.webp)' }}
-                      />
-                    )}
-                    {proj.media_cover && (
-                      <div className="mb-3">
-                        <InventoryMedia
-                          id={proj.id}
-                          cover={proj.media_cover}
-                          title={proj.name}
-                          project
-                        />
-                      </div>
-                    )}
-                    <div className="flex items-start justify-between">
-                      <div>
-                        <h3 className="font-semibold text-sm text-foreground group-hover:text-primary transition">
-                          {proj.name}
-                        </h3>
-                        <div className="flex items-center gap-1 text-xs text-muted-foreground mt-1">
-                          <MapPin className="h-3 w-3" />
-                          <span>
-                            {proj.location}, {proj.city}
-                          </span>
-                        </div>
-                      </div>
-                      <Badge
-                        variant="outline"
-                        className={`text-[10px] ${
-                          proj.status === 'Ready to Move'
-                            ? 'border-border bg-background text-foreground'
-                            : 'border-border bg-muted text-foreground'
-                        }`}
-                      >
-                        {proj.status}
-                      </Badge>
-                    </div>
-
-                    <div className="mt-4 pt-3 border-t border-border/60 flex items-center justify-between text-xs text-muted-foreground">
-                      <div className="flex items-center gap-1">
-                        <Layers className="h-3.5 w-3.5" />
-                        <span>{proj.building_count} Towers/Phases</span>
-                      </div>
-                      <span className="font-medium text-foreground">{proj.unit_count} Units</span>
-                    </div>
-                  </div>
-                );
-              })}
+          <Explorer edit={setListingId} editable={editableProjects} revision={revision + live} />
+        ) : mode === 'projects' ? (
+          <section className="overflow-hidden rounded-2xl border bg-card shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+              <h2 className="font-semibold">
+                Projects <span className="ml-1 text-muted-foreground">{projects.length}</span>
+              </h2>
+              <label className="relative w-full sm:w-72">
+                <Search size={16} className="absolute left-3 top-3 text-muted-foreground" />
+                <input
+                  aria-label="Search projects"
+                  className="h-10 w-full rounded-xl border bg-background pl-9 text-sm"
+                  placeholder="Search projects or areas"
+                  value={projectQuery}
+                  onChange={(e) => setProjectQuery(e.target.value)}
+                />
+              </label>
             </div>
-
-            {/* Unit Matrix Filter Bar */}
-            <div className="flex flex-col gap-3 bg-card p-3 rounded-2xl border border-border/70 shadow-2xs xl:flex-row xl:items-center xl:justify-between">
-              <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap w-full xl:w-auto">
-                <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-semibold uppercase tracking-wider shrink-0 w-full sm:w-auto">
-                  <Filter className="h-3.5 w-3.5" />
-                  <span>Filters:</span>
+            {visibleProjects.map((p) => (
+              <div
+                key={p.id}
+                className="flex items-center gap-3 border-t p-3 transition-colors hover:bg-muted/40 sm:gap-5 sm:p-4"
+              >
+                <div className="size-16 shrink-0 overflow-hidden rounded-xl bg-muted sm:h-20 sm:w-32">
+                  {p.media_cover ? (
+                    <InventoryMedia id={p.id} title={p.name} cover={p.media_cover} project />
+                  ) : p.featured_image === '/karachi-demo.webp' ? (
+                    <div
+                      className="size-full bg-cover bg-center"
+                      style={{ backgroundImage: 'url(/karachi-demo.webp)' }}
+                    />
+                  ) : (
+                    <div className="grid size-full place-items-center bg-primary/5 text-primary">
+                      <Building2 />
+                    </div>
+                  )}
                 </div>
-
-                {/* Project Filter */}
-                <Select
-                  value={selectedProjectId}
-                  onValueChange={(val) => {
-                    setPage(0);
-                    if (val) setSelectedProjectId(val);
+                <button
+                  className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                  onClick={() => {
+                    resetFilters(p.id);
+                    setMode('units');
                   }}
                 >
-                  <SelectTrigger className="flex-1 sm:flex-none sm:w-[180px] text-xs h-9 rounded-full bg-muted/40 border-transparent min-w-0">
-                    <span className="truncate text-left">{getProjectName(selectedProjectId)}</span>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-sm font-semibold sm:text-base">{p.name}</h3>
+                    <p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+                      <MapPin size={14} />
+                      {p.location}
+                      {p.city && !p.location.includes(p.city) ? ', ' + p.city : ''}
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground lg:hidden">
+                      {p.status} · {p.unit_count} units
+                    </p>
+                  </div>
+                  <span className="hidden rounded-full bg-muted px-3 py-1 text-xs lg:block">
+                    {p.status}
+                  </span>
+                  <div className="hidden w-28 text-right lg:block">
+                    <strong className="text-sm">{p.unit_count} units</strong>
+                    <p className="text-xs text-muted-foreground">
+                      {p.building_count} {p.building_count === 1 ? 'building' : 'buildings'}
+                    </p>
+                  </div>
+                  <ChevronRight size={18} className="shrink-0 text-muted-foreground" />
+                </button>
+              </div>
+            ))}
+            {!visibleProjects.length && (
+              <p className="p-10 text-center text-sm text-muted-foreground">
+                {busy ? 'Loading projects…' : 'No matching projects'}
+              </p>
+            )}
+          </section>
+        ) : (
+          <section className="@container space-y-4">
+            <div className="flex flex-wrap items-center gap-2 rounded-2xl border bg-card p-3 shadow-xs">
+              <label className="relative w-full @3xl:w-auto @3xl:flex-1">
+                <Search size={17} className="absolute left-3 top-3 text-muted-foreground" />
+                <input
+                  type="search"
+                  aria-label="Search units"
+                  placeholder="Search listing or unit number"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="h-10 w-full rounded-xl border bg-background pl-9 pr-2 text-sm focus:outline-primary"
+                />
+              </label>
+              <div className="w-full @xl:w-52">
+                <Select
+                  value={selectedProjectId}
+                  onValueChange={(v) => {
+                    if (v) {
+                      setSelectedProjectId(v);
+                      setPage(0);
+                    }
+                  }}
+                >
+                  <SelectTrigger aria-label="Project" className="w-full rounded-xl">
+                    <span className="truncate">{getProjectName(selectedProjectId)}</span>
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="All">All Projects</SelectItem>
+                    <SelectItem value="All">All projects</SelectItem>
                     {projects.map((p) => (
-                      <SelectItem key={p.id} value={p.id} className="text-xs">
+                      <SelectItem key={p.id} value={p.id}>
                         {p.name}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
-
-                {/* Availability Filter */}
+              </div>
+              <div className="min-w-0 flex-1 @xl:flex-none @xl:w-36">
                 <Select
                   value={statusFilter}
-                  onValueChange={(val) => {
-                    setPage(0);
-                    if (val) setStatusFilter(val as 'All' | 'Available' | 'Booked');
+                  onValueChange={(v) => {
+                    if (v) {
+                      setPage(0);
+                      setStatusFilter(v as typeof statusFilter);
+                    }
                   }}
                 >
-                  <SelectTrigger className="flex-1 sm:flex-none sm:w-[140px] text-xs h-9 rounded-full bg-muted/40 border-transparent min-w-0">
-                    <span className="truncate text-left">
-                      {statusFilter === 'All' ? 'All Status' : statusFilter}
-                    </span>
+                  <SelectTrigger aria-label="Availability" className="w-full rounded-xl">
+                    {statusFilter === 'All' ? 'All statuses' : statusFilter}
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="All">All Status</SelectItem>
-                    <SelectItem value="Available">Available</SelectItem>
-                    <SelectItem value="Booked">Booked</SelectItem>
+                    {['All', 'Available', 'Booked'].map((x) => (
+                      <SelectItem key={x} value={x}>
+                        {x === 'All' ? 'All statuses' : x}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
-
-                {/* Type Filter */}
+              </div>
+              <div className="min-w-0 flex-1 @xl:flex-none @xl:w-36">
                 <Select
                   value={typeFilter}
-                  onValueChange={(val) => {
-                    setPage(0);
-                    if (val) setTypeFilter(val);
+                  onValueChange={(v) => {
+                    if (v) {
+                      setPage(0);
+                      setTypeFilter(v);
+                    }
                   }}
                 >
-                  <SelectTrigger className="flex-1 sm:flex-none sm:w-[130px] text-xs h-9 rounded-full bg-muted/40 border-transparent min-w-0">
-                    <span className="truncate text-left">
-                      {typeFilter === 'All' ? 'All Types' : typeFilter}
-                    </span>
+                  <SelectTrigger aria-label="Unit type" className="w-full rounded-xl">
+                    {typeFilter === 'All' ? 'All types' : typeFilter}
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="All">All Types</SelectItem>
-                    <SelectItem value="1BHK">1BHK</SelectItem>
-                    <SelectItem value="2BHK">2BHK</SelectItem>
-                    <SelectItem value="3BHK">3BHK</SelectItem>
-                    <SelectItem value="Penthouse">Penthouse</SelectItem>
-                    <SelectItem value="Villa">Villa</SelectItem>
+                    {['All', 'Studio', '1BHK', '2BHK', '3BHK', '4BHK', 'Villa', 'Penthouse'].map(
+                      (x) => (
+                        <SelectItem value={x} key={x}>
+                          {x === 'All' ? 'All types' : x}
+                        </SelectItem>
+                      ),
+                    )}
                   </SelectContent>
                 </Select>
               </div>
-
-              {(page > 0 || more) && (
-                <div className="flex items-center gap-2 text-xs">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={!page}
-                    onClick={() => setPage(page - 1)}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-3 text-sm">
+                <strong aria-live="polite">
+                  {busy
+                    ? 'Loading units…'
+                    : failed
+                      ? 'Units unavailable'
+                      : total + ' ' + (total === 1 ? 'unit' : 'units')}
+                </strong>
+                {filtered && (
+                  <button
+                    onClick={() => resetFilters()}
+                    className="flex items-center gap-1 text-xs text-primary hover:underline"
                   >
-                    Previous
-                  </Button>
-                  Page {page + 1}
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={!more}
-                    onClick={() => setPage(page + 1)}
-                  >
-                    Next
-                  </Button>
+                    <X size={14} />
+                    Clear filters
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                {total > pageSize && (
+                  <span className="text-xs text-muted-foreground">
+                    {page * pageSize + 1}–{page * pageSize + units.length} of {total}
+                  </span>
+                )}
+                <div className="flex gap-1 rounded-xl border bg-card p-1">
+                  {(
+                    [
+                      ['grid', LayoutGrid],
+                      ['list', List],
+                    ] as const
+                  ).map(([key, Icon]) => (
+                    <button
+                      key={key}
+                      aria-label={key === 'grid' ? 'Grid view' : 'List view'}
+                      aria-pressed={layout === key}
+                      onClick={() => setLayout(key)}
+                      className="rounded-lg px-2.5 py-1.5 text-muted-foreground hover:bg-muted aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+                    >
+                      <Icon size={16} />
+                    </button>
+                  ))}
                 </div>
-              )}
-              <div className="flex items-center gap-2 text-xs flex-wrap sm:flex-nowrap">
-                <span className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-background text-foreground border border-border font-medium">
-                  <span className="h-1.5 w-1.5 rounded-full bg-foreground" />
-                  {availableCount} Available {more || page > 0 ? 'on page' : ''}
-                </span>
-                <span className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-muted text-muted-foreground border border-border font-medium">
-                  <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground" />
-                  {bookedCount} Booked {more || page > 0 ? 'on page' : ''}
-                </span>
               </div>
             </div>
-
-            {/* Units Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4">
-              {units.length === 0 ? (
-                <div className="col-span-full rounded-lg border border-border bg-card p-12 text-center text-muted-foreground text-sm">
-                  No property units found matching current filter parameters.
-                </div>
-              ) : (
-                units.map((unit) => {
-                  const isBooked = unit.status === 'Booked';
-
-                  return (
-                    <Card
-                      key={unit.id}
-                      className={`relative overflow-hidden transition-all duration-150 bg-card border ${
-                        isBooked
-                          ? 'border-border/60 bg-muted/20 opacity-80'
-                          : 'border-border hover:border-primary/50 hover:shadow-2xs'
-                      }`}
-                    >
-                      <CardContent className="p-4 space-y-3">
-                        {unit.media_cover && (
-                          <InventoryMedia
-                            id={unit.id}
-                            cover={unit.media_cover}
-                            title={unit.listing_name || unit.unit_number}
-                          />
-                        )}
-                        {!unit.media_cover &&
-                          unit.building?.project?.featured_image === '/karachi-demo.webp' && (
-                            <div
-                              className="h-32 rounded-xl bg-cover bg-center"
-                              role="img"
-                              aria-label="Illustrative Karachi property"
-                              style={{ backgroundImage: 'url(/karachi-demo.webp)' }}
-                            />
-                          )}
-                        {!isBooked && (
-                          <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-muted-foreground">
-                            <input
-                              className="size-4 accent-primary"
-                              type="checkbox"
-                              checked={picks.includes(unit.id)}
-                              disabled={picks.length >= 10 && !picks.includes(unit.id)}
-                              onChange={(e) =>
-                                pick(
-                                  e.target.checked
-                                    ? [...picks, unit.id]
-                                    : picks.filter((id) => id !== unit.id),
-                                )
-                              }
-                            />
-                            Include in client shortlist
-                          </label>
-                        )}
-                        {/* Unit Header */}
-                        <div className="flex items-start justify-between">
-                          <div>
-                            <div className="flex items-center gap-1.5">
-                              <h4 className="font-bold text-sm text-foreground">
-                                {unit.listing_name || unit.unit_number}
-                              </h4>
-                              <span className="text-[11px] text-muted-foreground">
-                                • Flr {unit.floor}
-                              </span>
-                            </div>
-                            <p className="text-[11px] text-muted-foreground truncate max-w-[170px]">
-                              {unit.listing_name && unit.unit_number + ' · '}
-                              {unit.building?.name || 'Main Tower'}
-                            </p>
-                          </div>
-
-                          <Badge
-                            variant={isBooked ? 'secondary' : 'outline'}
-                            className={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 ${
-                              isBooked
-                                ? 'bg-muted text-muted-foreground'
-                                : 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                            }`}
+            {failed ? (
+              <div className="rounded-xl border bg-card p-8 text-center">
+                <Button variant="outline" onClick={() => void loadProperties()}>
+                  Retry loading inventory
+                </Button>
+              </div>
+            ) : !units.length && !busy ? (
+              <div className="rounded-2xl border bg-card px-5 py-12 text-center">
+                <Building2 className="mx-auto mb-3 text-muted-foreground" />
+                <h3 className="font-medium">No units found</h3>
+                <p className="my-2 text-sm text-muted-foreground">
+                  {filtered
+                    ? canCreateProperty && editableProjects.has(selectedProjectId) && !term && statusFilter==='All' && typeFilter==='All'
+                      ? 'Select Add Unit to list the first unit in this property.'
+                      : 'Try another project or clear your filters.'
+                    : canCreateProperty
+                      ? editableProjects.size ? 'Select Add Unit to enter a unit number, size and price.' : 'Start with Add Property. Then add a unit to list it for sale.'
+                      : 'There are no units assigned to this workspace yet.'}
+                </p>
+                {filtered && (
+                  <Button variant="outline" onClick={() => resetFilters()}>
+                    Show all units
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <div
+                aria-busy={busy}
+                className={
+                  layout === 'grid'
+                    ? 'grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-4'
+                    : 'grid gap-3'
+                }
+              >
+                {busy
+                  ? Array.from({ length: 6 }, (_, i) => (
+                      <div
+                        key={i}
+                        className={
+                          'animate-pulse rounded-2xl border bg-card ' +
+                          (layout === 'grid' ? 'h-80' : 'h-32')
+                        }
+                      />
+                    ))
+                  : units.map((unit) => {
+                      const booked = unit.status === 'Booked',
+                        selected = picks.includes(unit.id),
+                        editable = editableProjects.has(unit.building?.project_id ?? '');
+                      const project = unit.building?.project;
+                      const title = unit.listing_name || project?.name || unit.unit_number;
+                      const agent =
+                        reps.find((r) => r.rep_id === unit.assigned_to)?.rep_name ??
+                        (unit.assigned_to === crmService.getCurrentUser()?.id
+                          ? crmService.getCurrentUser()?.full_name
+                          : undefined);
+                      const list = layout === 'list';
+                      return (
+                        <article
+                          key={unit.id}
+                          className={
+                            'group relative flex min-w-0 flex-col overflow-hidden rounded-2xl border bg-card shadow-xs transition hover:border-primary/35 hover:shadow-md ' +
+                            (selected ? 'ring-2 ring-primary ' : '') +
+                            (list ? '@2xl:flex-row' : '')
+                          }
+                        >
+                          <div
+                            className={
+                              'relative shrink-0 overflow-hidden bg-muted ' +
+                              (list
+                                ? 'h-32 @2xl:h-auto @2xl:w-48 @2xl:[&>button:first-child]:absolute @2xl:[&>button:first-child]:inset-0'
+                                : 'aspect-[2/1]')
+                            }
                           >
-                            {isBooked ? (
-                              <span className="flex items-center gap-1">
-                                <XCircle className="h-3 w-3" /> Booked
-                              </span>
+                            {unit.media_cover ? (
+                              <InventoryMedia id={unit.id} title={title} cover={unit.media_cover} />
+                            ) : project?.featured_image === '/karachi-demo.webp' ? (
+                              <div
+                                className="absolute inset-0 bg-cover bg-center"
+                                style={{ backgroundImage: 'url(/karachi-demo.webp)' }}
+                              />
                             ) : (
-                              <span className="flex items-center gap-1">
-                                <CheckCircle className="h-3 w-3 text-emerald-600" /> Available
-                              </span>
+                              <div className="absolute inset-0 grid place-items-center bg-primary/5 text-primary/50">
+                                <Building2 size={36} />
+                              </div>
                             )}
-                          </Badge>
-                        </div>
-
-                        {editableProjects.has(unit.building?.project_id ?? '') && (
-                          <div className="flex items-center justify-between gap-2 text-xs">
-                            <span className="truncate text-muted-foreground">
-                              {unit.assigned_to
-                                ? (reps.find((r) => r.rep_id === unit.assigned_to)?.rep_name ??
-                                  'Assigned')
-                                : 'Unassigned'}
-                            </span>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => setListingId(unit.id)}
+                            <span
+                              className={
+                                'pointer-events-none absolute left-3 top-3 flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold shadow-sm ' +
+                                (booked ? 'bg-slate-800 text-white' : 'bg-white text-emerald-800')
+                              }
                             >
-                              Edit listing
-                            </Button>
+                              <span
+                                className={
+                                  'size-1.5 rounded-full ' +
+                                  (booked ? 'bg-slate-300' : 'bg-emerald-500')
+                                }
+                              />
+                              {unit.status}
+                            </span>
+                            {can('share')&&!booked && (
+                              <button
+                                aria-label={'Shortlist ' + unit.unit_number}
+                                title={
+                                  selected ? 'Remove from shortlist' : 'Add to client shortlist'
+                                }
+                                aria-pressed={selected}
+                                disabled={!selected && picks.length >= 10}
+                                onClick={() =>
+                                  pick(
+                                    selected
+                                      ? picks.filter((id) => id !== unit.id)
+                                      : [...picks, unit.id],
+                                  )
+                                }
+                                className="absolute right-3 top-3 grid size-8 place-items-center rounded-full bg-white text-slate-800 shadow-sm aria-pressed:bg-primary aria-pressed:text-primary-foreground disabled:opacity-50"
+                              >
+                                <Bookmark size={16} fill={selected ? 'currentColor' : 'none'} />
+                              </button>
+                            )}
                           </div>
-                        )}
-                        {/* Unit Specs */}
-                        <div className="grid grid-cols-2 gap-2 text-xs py-2 px-2.5 rounded-md bg-muted/40 border border-border/50">
-                          <div>
-                            <span className="text-muted-foreground block text-[10px] uppercase font-medium">
-                              Type
-                            </span>
-                            <span className="font-semibold text-foreground">{unit.type}</span>
-                          </div>
-                          <div>
-                            <span className="text-muted-foreground block text-[10px] uppercase font-medium">
-                              Area
-                            </span>
-                            <span className="font-semibold text-foreground">
-                              {unit.area_sqft} sqft
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Price & Action */}
-                        <div className="pt-2 border-t border-border/60 flex items-center justify-between">
-                          <div>
-                            <span className="text-[9px] uppercase text-muted-foreground font-semibold block">
-                              Price
-                            </span>
-                            <span className="text-sm font-bold text-foreground">
-                              {unit.unit_locations?.currency ?? 'USD'} {unit.price.toLocaleString()}
-                            </span>
-                          </div>
-
-                          {editableProjects.has(unit.building?.project_id ?? '') && (
-                            <Button
-                              size="icon-sm"
-                              variant="outline"
-                              title="Edit map listing"
-                              aria-label={'Edit map listing for ' + unit.unit_number}
-                              onClick={() => setEditing(unit)}
+                          <div
+                            className={
+                              'flex min-w-0 flex-1 flex-col gap-3 p-4 ' +
+                              (list ? '@3xl:flex-row @3xl:items-center @3xl:gap-5' : '')
+                            }
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-baseline gap-1.5 font-semibold text-primary">
+                                <span className="text-xs">
+                                  {unit.unit_locations?.currency ?? 'USD'}
+                                </span>
+                                <span className="text-xl tabular-nums">
+                                  {Number(unit.price).toLocaleString('en-US')}
+                                </span>
+                                {unit.unit_locations?.purpose && (
+                                  <span className="ml-auto rounded-md bg-muted px-2 py-1 text-[11px] font-medium text-muted-foreground">
+                                    {unit.unit_locations.purpose === 'Rent'
+                                      ? 'For rent'
+                                      : 'For sale'}
+                                  </span>
+                                )}
+                              </div>
+                              <h3 className="mt-1 line-clamp-2 text-sm font-semibold" title={title}>
+                                {title}
+                              </h3>
+                              <p className="mt-1 truncate text-xs text-muted-foreground">
+                                {unit.unit_number} · {unit.building?.name}
+                                {project?.name &&
+                                  !title.includes(project.name.replace(/^Karachi Demo · /, '')) &&
+                                  ' · ' + project.name.replace(/^Karachi Demo · /, '')}
+                              </p>
+                              <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                                <span className="flex items-center gap-1">
+                                  <Building2 size={14} />
+                                  {unit.type}
+                                </span>
+                                <span className="flex items-center gap-1">
+                                  <Maximize2 size={14} />
+                                  {Number(unit.area_sqft).toLocaleString()} sqft
+                                </span>
+                                <span className="flex items-center gap-1">
+                                  <Layers size={14} />
+                                  Floor {unit.floor}
+                                </span>
+                              </div>
+                            </div>
+                            <div
+                              className={
+                                'flex flex-wrap items-center gap-1.5 border-t pt-3 ' +
+                                (list ? '@3xl:max-w-56 @3xl:border-0 @3xl:pt-0' : '')
+                              }
                             >
-                              <MapPin />
-                            </Button>
-                          )}
-                          {isBooked ? (
-                            <span className="text-[11px] text-muted-foreground font-medium italic">
-                              Locked
-                            </span>
-                          ) : (
-                            <Button
-                              size="sm"
-                              onClick={() => handleBookUnit(unit)}
-                              className="h-7 px-2.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-medium shadow-2xs flex items-center gap-1"
-                            >
-                              <BookmarkCheck className="h-3 w-3" />
-                              Book
-                            </Button>
-                          )}
-                        </div>
-                      </CardContent>
-                    </Card>
-                  );
-                })
-              )}
-            </div>
-          </>
+                              {(editable || agent) && (
+                                <span
+                                  className={
+                                    'min-w-0 truncate text-xs text-muted-foreground ' +
+                                    (list ? '@3xl:w-full ' : '') +
+                                    'flex-1 basis-16'
+                                  }
+                                  title={agent}
+                                >
+                                  {agent ?? (unit.assigned_to ? 'Assigned' : 'Unassigned')}
+                                </span>
+                              )}
+                              {can('documents')&&<Link href={'/documents?kind=Unit&target='+unit.id} prefetch={false}
+                                className="rounded-lg p-1.5 hover:bg-muted" title="Documents"
+                                aria-label={'Documents for '+unit.unit_number}>
+                                <DocumentIcon size={16} />
+                              </Link>}
+                              {editable && (
+                                <>
+                                  <Button
+                                    size="icon-sm"
+                                    variant="ghost"
+                                    title="Edit listing"
+                                    aria-label={'Edit listing ' + unit.unit_number}
+                                    onClick={() => setListingId(unit.id)}
+                                  >
+                                    <Pencil size={15} />
+                                  </Button>
+                                  <Button
+                                    size="icon-sm"
+                                    variant="ghost"
+                                    title="Edit location"
+                                    aria-label={'Edit map listing ' + unit.unit_number}
+                                    onClick={() => setEditing(unit)}
+                                  >
+                                    <MapPin size={16} />
+                                  </Button>
+                                </>
+                              )}
+                              {booked ? (
+                                <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
+                                  <LockKeyhole size={13} />
+                                  Reserved
+                                </span>
+                              ) : (
+                                <Button
+                                  size="sm"
+                                  className="ml-auto rounded-lg px-4"
+                                  disabled={!can('book')} onClick={() => handleBookUnit(unit)}
+                                >
+                                  Book
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+                        </article>
+                      );
+                    })}
+              </div>
+            )}
+            {total > pageSize && (
+              <div className="flex items-center justify-center gap-3 pb-14 text-sm">
+                <Button
+                  variant="outline"
+                  disabled={!page || busy}
+                  onClick={() => changePage(page - 1)}
+                >
+                  Previous
+                </Button>
+                Page {page + 1} of {Math.ceil(total / pageSize)}
+                <Button
+                  variant="outline"
+                  disabled={!more || busy}
+                  onClick={() => changePage(page + 1)}
+                >
+                  Next
+                </Button>
+              </div>
+            )}
+          </section>
         )}
       </div>
 

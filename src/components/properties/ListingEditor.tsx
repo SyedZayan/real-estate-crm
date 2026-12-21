@@ -138,7 +138,7 @@ export function ListingEditor({ id, close, saved, locate }: Props) {
                   placeholder={unit.unit_number}
                 />
               </label>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="font-medium">
                   Price ({unit.unit_locations?.currency ?? 'USD'})
                   <Input

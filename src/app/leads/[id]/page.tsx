@@ -1,4 +1,6 @@
 'use client';
+import { useLive } from '@/lib/live';
+import {can} from '@/lib/permissions';
 import { Matches } from '@/components/leads/Matches';
 import { LeadActivity } from '@/components/leads/LeadActivity';
 import { Priority } from '@/components/leads/Priority';
@@ -16,7 +18,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   Phone,
   Mail,
@@ -52,6 +54,7 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
   const [resolved, setResolved] = useState('');
   const [savingNote, setSavingNote] = useState(false);
 
+  const live = useLive('leads');
   const loadLeadData = React.useCallback(async () => {
     const data = await crmService.getLeadById(leadId);
     setLead(data);
@@ -71,7 +74,7 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
     return () => {
       active = false;
     };
-  }, [leadId]);
+  }, [leadId, live]);
 
   const handleStageChange = async (newStage: LeadStage) => {
     if (!lead) return;
@@ -156,7 +159,7 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
       {!lead.archived_at && lead.stage !== 'Booked' && lead.stage !== 'Lost' && (
         <Button
           size="sm"
-          onClick={() => setIsBookingModalOpen(true)}
+          disabled={!can('book')} onClick={() => setIsBookingModalOpen(true)}
           className="h-8 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-medium flex items-center gap-1.5 whitespace-nowrap"
         >
           <CheckCircle2 className="h-3.5 w-3.5" />
@@ -192,7 +195,7 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
           )}
           <div className="ml-auto flex flex-wrap items-center gap-2">
             {!lead.archived_at && (
-              <Button size="sm" onClick={() => setEditor('edit')}>
+              <Button size="sm" disabled={!can('edit')} onClick={() => setEditor('edit')}>
                 Edit lead
               </Button>
             )}
@@ -305,7 +308,7 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
                 <div className="pt-3 border-t border-border/60 space-y-1.5">
                   <Label className="text-xs font-semibold text-foreground">Current Pipeline Stage</Label>
                   <Select
-                    disabled={!!lead.archived_at}
+                    disabled={!!lead.archived_at||!can('edit')}
                     value={lead.stage}
                     onValueChange={(val) => val && handleStageChange(val as LeadStage)}
                   >
@@ -367,7 +370,7 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
                 }}
               />
             )}
-            {!lead.archived_at && (
+            {can('tasks')&&!lead.archived_at && (
               <Card className="shadow-2xs">
                 <CardHeader className="pb-3 border-b border-border/60">
                   <CardTitle className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">

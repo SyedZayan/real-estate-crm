@@ -150,13 +150,13 @@ export function ReminderBell() {
                 <CheckCheck className="mx-auto mb-3 text-primary" />
                 <strong>You’re all caught up</strong>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Reminders appear 15 minutes before a task is due.
+                  Tasks appear 15 minutes ahead, visits one hour ahead and payments three days ahead.
                 </p>
               </div>
             ) : (
               visible.map((n) => {
                 const visit = n.notice.startsWith('visit-');
-                const task = visit || n.notice.startsWith('task-');
+                const task = visit || /^(task|idle|payment|doc)-/.test(n.notice);
                 const Icon = task ? CalendarClock : n.notice.startsWith('owner-') ? UserPlus : Building2;
                 return (
                   <div
@@ -167,7 +167,7 @@ export function ReminderBell() {
                     }
                   >
                     <Link
-                      href={visit ? '/visits?at=' + encodeURIComponent(n.at_time) : '/leads/' + n.lead_id}
+                      href={n.notice.startsWith('doc-') ? '/documents?doc=' + n.notice.slice(4,40) : visit ? '/visits?at=' + encodeURIComponent(n.at_time) : '/leads/' + n.lead_id}
                       className="flex min-w-0 flex-1 items-center gap-3"
                       onClick={() => setOpen(false)}
                     >

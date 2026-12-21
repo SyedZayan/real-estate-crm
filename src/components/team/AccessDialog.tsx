@@ -13,7 +13,7 @@ import { type Member, type Directory, updateTeam } from './team';
 
 export function AccessDialog({
   person,
-  team,
+  team: currentTeam,
   close,
   saved,
 }: {
@@ -22,6 +22,8 @@ export function AccessDialog({
   close: () => void;
   saved: () => void;
 }) {
+  // Keep the release list tied to the version the director reviewed.
+  const [team] = useState(currentTeam);
   const [selected, setSelected] = useState(person.projects);
   const [deactivate, disable] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -82,7 +84,7 @@ export function AccessDialog({
         </DialogHeader>
         {!person.verified && (
           <p className="rounded-lg bg-muted p-3 text-sm">
-            Use Invite with this email to issue a verification link. Refresh the team after the recipient sets their password.
+            Share the invitation link with this representative. Project access unlocks here once they set their password.
           </p>
         )}
         {!deactivate && (

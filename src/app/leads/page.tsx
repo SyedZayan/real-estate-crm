@@ -1,5 +1,8 @@
 'use client';
+import { useLive } from '@/lib/live';
+import {can} from '@/lib/permissions';
 
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import React, { useState, useEffect } from 'react';
 import { Lead, LeadStage, Profile } from '@/lib/types/crm';
@@ -15,7 +18,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Search, Plus, LayoutGrid, List, Filter } from 'lucide-react';
 import { toast } from 'sonner';
 
+const LeadTools = dynamic(() => import('@/components/leads/LeadTools'));
 export default function LeadsPage() {
+  const [tools, setTools] = useState(false);
   const [leads, setLeads] = useState<Lead[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [viewMode, setViewMode] = useState<'kanban' | 'table'>('kanban');
@@ -31,6 +36,7 @@ export default function LeadsPage() {
   const [lost, setLost] = useState<Lead>();
   const [priority, setPriority] = useState('');
   const [archived, setArchived] = useState(false);
+  const live = useLive('leads');
   const [revision, loadLeads] = React.useReducer((n) => n + 1, 0);
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(true);
@@ -56,7 +62,7 @@ export default function LeadsPage() {
       window.removeEventListener('crm-user-changed', reset);
       window.removeEventListener('crm-data-reset', reset);
     };
-  }, []);
+  }, [live]);
   const fetchPage = React.useCallback(
     async (offset = 0) => {
       request.current?.abort();
@@ -64,7 +70,6 @@ export default function LeadsPage() {
       request.current = controller;
       setBusy(true);
       setFailure('');
-      if (!offset) setLeads([]);
       try {
         const batch = await crmService.getLeads({
           stage: stageFilter as LeadStage | 'All',
@@ -98,7 +103,7 @@ export default function LeadsPage() {
       clearTimeout(timer);
       request.current?.abort();
     };
-  }, [fetchPage, revision]);
+  }, [fetchPage, revision, live]);
 
   const handleStageChange = async (leadId: string, newStage: LeadStage) => {
     if (newStage === 'Lost') {
@@ -126,7 +131,8 @@ export default function LeadsPage() {
   };
 
   const leadActions = (
-    <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap w-full sm:w-auto">
+    <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto">
+      <Button variant="outline" onClick={() => setTools(true)}>Lead tools</Button>
       {/* View Toggle */}
       <div className="bg-muted p-1 rounded-md border border-border flex items-center shadow-2xs shrink-0">
         <button
@@ -156,7 +162,7 @@ export default function LeadsPage() {
       </div>
 
       <Button
-        onClick={() => setIsLeadModalOpen(true)}
+        disabled={!can('create')} onClick={() => setIsLeadModalOpen(true)}
         size="sm"
         className="h-8 text-xs font-semibold flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer flex-1 sm:flex-none whitespace-nowrap"
       >
@@ -184,6 +190,7 @@ export default function LeadsPage() {
           </div>
           {leadActions}
         </div>
+        {tools && <LeadTools close={() => setTools(false)} changed={loadLeads} />}
         {/* Search & Filter Bar */}
         <div className="flex flex-col gap-3 bg-card p-3 rounded-lg border border-border shadow-2xs lg:flex-row lg:items-center">
           {/* Search */}

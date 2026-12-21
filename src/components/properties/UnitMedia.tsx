@@ -275,7 +275,7 @@ export function InventoryMedia({
     <>
       <button
         type="button"
-        className="relative block h-32 w-full"
+        className="relative block size-full [&>span:first-child]:rounded-none"
         aria-label={'View media for ' + title}
         onClick={(e) => {
           e.stopPropagation();
@@ -283,8 +283,8 @@ export function InventoryMedia({
         }}
       >
         <Preview key={cover} path={cover} alt={title} />
-        <span className="absolute bottom-2 right-2 rounded bg-black/70 px-2 py-1 text-xs text-white">
-          View gallery
+        <span className="absolute bottom-3 right-3 rounded-lg bg-black/55 p-1.5 text-white backdrop-blur-sm">
+          <Camera size={15}/>
         </span>
       </button>
       {open && (

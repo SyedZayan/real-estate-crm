@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { crmService } from '@/lib/crm-service';
+import Security from '@/components/team/Security';
 import { createClient } from '@/lib/api/database';
 import Link from 'next/link';
 import { Profile, UserRole } from '@/lib/types/crm';
@@ -356,7 +357,7 @@ export default function ProfilePage() {
           </Card>
         </div>
 
-        {/* Admin Team & Role Approvals Section */}
+        <Security/>
         {currentUser.role === 'admin' && createClient() && (
           <Link href="/team" className="flex items-center gap-3 rounded-xl border bg-card p-5 text-sm font-semibold hover:bg-muted">
             <Users className="size-5 text-primary" /> Team Management

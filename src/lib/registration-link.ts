@@ -25,15 +25,15 @@ export function registrationDefaults(hash: string) {
   return { name, email };
 }
 
-export function gmailDraft(name: string, email: string, link: string) {
+export function gmailDraft(name: string, email: string, link: string,identity={company:'NestCRM',greeting:''} as {company:string;greeting?:string}) {
   const params = new URLSearchParams({
     view: 'cm',
     fs: '1',
     to: email.trim(),
-    su: 'Join our sales team on NestCRM',
+    su: 'Join '+identity.company+' on NestCRM',
     body: [
       'Hi ' + name.trim() + ',',
-      'Please use this link to register for our NestCRM workspace:',
+      identity.greeting||'Please use this link to register for our '+identity.company+' workspace.',
       link,
       'Choose a password and verify your work email. I’ll review your registration and assign your projects.',
       'Thanks!',

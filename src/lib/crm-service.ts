@@ -29,14 +29,19 @@ export const crmService = {
       return profile;
     }
   },
+  syncProfile(profile: Profile) {
+    if (!crmStore.isAuthenticated || crmStore.currentUserId !== profile.id) return;
+    crmStore.profiles = [profile];
+    window.dispatchEvent(new Event('crm-user-changed'));
+  },
   isAuthenticated() {
     return crmStore.isAuthenticated;
   },
-  async loginWithCredentials(email: string, password?: string): Promise<Profile> {
+  async loginWithCredentials(email: string, password?: string,factor?:string): Promise<Profile> {
     const cleanEmail = email.toLowerCase().trim();
     {
       if (!password) throw new Error('Password is required.');
-      const profile = await nodeAuthApi.login(cleanEmail, password);
+      const profile = await nodeAuthApi.login(cleanEmail, password,factor);
       crmStore.profiles = [profile];
       crmStore.currentUserId = profile.id;
       crmStore.isAuthenticated = true;
@@ -45,7 +50,7 @@ export const crmService = {
       return profile;
     }
   },
-  async signUpWithCredentials(params: {
+  async signUpWithCredentials(params: {code?:string;
     email: string;
     password: string;
     fullName: string;
@@ -57,7 +62,7 @@ export const crmService = {
     // Newly registered users default to 'pending' until an administrator assigns a role
 
     {
-      const result = await nodeAuthApi.signup({
+      const result = await nodeAuthApi.signup({code:params.code,
         email: cleanEmail,
         password: params.password,
         full_name: cleanName,
@@ -429,6 +434,8 @@ export const crmService = {
     offset?: number;
     limit?: number;
     type?: string;
+    search?: string;
+    onCount?: (total: number) => void;
   }): Promise<PropertyUnit[]> {
     const database = createClient();
 
@@ -440,12 +447,13 @@ export const crmService = {
             `
               id,building_id,unit_number,type,floor,area_sqft,price,status,created_at,updated_at,listing_name,assigned_to,
               ${includeCover ? 'media_cover,' : ''}
-              unit_locations(currency),
+              unit_locations(currency,purpose),
               building:buildings (
                 *,
                 project:projects (*)
               )
             `,
+            filters?.onCount ? { count: 'exact' } : undefined,
           )
           .order('unit_number', { ascending: true })
           .order('id');
@@ -464,6 +472,12 @@ export const crmService = {
           query = query.eq('type', filters.type);
         }
 
+        const term = filters?.search
+          ?.trim()
+          .replace(/[^\p{L}\p{N} -]/gu, '')
+          .slice(0, 80);
+        if (term)
+          query = query.or('listing_name.ilike.*' + term + '*,unit_number.ilike.*' + term + '*');
         return query;
       };
       let result = await inventoryQuery(true);
@@ -479,10 +493,12 @@ export const crmService = {
               u.building?.project_id === filters.projectId,
           );
         }
+        filters?.onCount?.(result.count ?? units.length);
         return units;
       }
-      return [];
+      throw Error('Could not load units');
     } catch (err) {
+      if (filters?.onCount) throw err;
       console.error('Failed to load units from CRM:', err);
       return [];
     }

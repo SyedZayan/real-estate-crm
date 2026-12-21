@@ -1,3 +1,4 @@
+import { useLive } from '@/lib/live';
 import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/api/database';
 
@@ -7,6 +8,7 @@ export function useRows<T>(
   load: (db: DB) => PromiseLike<{ data: T[] | null; error: unknown }>,
   delay = 0,
 ) {
+  const live = useLive('operations');
   const [state, set] = useState<{ key: string; rows: T[] | null }>();
   useEffect(() => {
     let active = true;
@@ -26,7 +28,7 @@ export function useRows<T>(
     };
     // Every input to load is included in the caller's query key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, delay]);
+  }, [key, delay, live]);
   return state?.key === key ? state.rows : undefined;
 }
 export function local(date: Date) {

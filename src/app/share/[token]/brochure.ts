@@ -1,9 +1,11 @@
+import {brand,drawBrand} from '@/lib/branding';
 import { PDFDocument } from 'pdf-lib';
 import { type Selection, price, facts, safe } from './Shortlist';
 export async function download(data: Selection) {
+  const identity=await brand();
   const pdf = await PDFDocument.create();
   pdf.setTitle(data.title);
-  pdf.setAuthor('NestCRM');
+  pdf.setAuthor(identity.company);
   await document.fonts.ready;
   const font = getComputedStyle(document.body).fontFamily;
   const canvas = document.createElement('canvas');
@@ -20,7 +22,7 @@ export async function download(data: Selection) {
     c.fillRect(0, 0, 1240, 1754);
     c.fillStyle = '#091a2b';
     c.fillRect(0, 0, 1240, 318);
-    text('NestCRM', 80, 100, 52, 'white', 700);
+    await drawBrand(c,identity,100,880);
     text(String(i + 1).padStart(2, '0') + ' / ' + data.items.length, 1020, 97, 28, '#7ce7dc');
     text(data.title, 80, 225, 56, 'white', 600);
     c.fillStyle = '#005163';
@@ -82,7 +84,7 @@ export async function download(data: Selection) {
   const bytes = await pdf.save();
   const link = document.createElement('a');
   link.href = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'application/pdf' }));
-  link.download = 'NestCRM-shortlist.pdf';
+  link.download = identity.company+'-shortlist.pdf';
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
 }

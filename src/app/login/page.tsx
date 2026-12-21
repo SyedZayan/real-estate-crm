@@ -1,4 +1,6 @@
 'use client';
+import EmailCode from '@/components/team/EmailCode';
+import { apiRequest, ApiClientError, workspace } from '@/lib/api/client';
 
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
@@ -18,7 +20,6 @@ import {
   Layers,
   Building,
   UserPlus,
-  LogIn,
   Eye,
   EyeOff,
   User,
@@ -45,6 +46,19 @@ export default function LoginPage() {
   const [signUpConfirmPassword, setSignUpConfirmPassword] = useState('');
   const [showSignUpPassword, setShowSignUpPassword] = useState(false);
 
+  const [delivery, setDelivery] = useState<{ local: boolean; email: string }>();
+  const [mfa, setMfa] = useState(''),
+    [reset, setReset] = useState(
+      () =>
+        typeof window !== 'undefined' && new URLSearchParams(location.search).get('setup') === '1',
+    );
+  const [notice, setNotice] = useState(() =>
+    typeof window !== 'undefined' && new URLSearchParams(location.search).has('registered')
+      ? 'Your request is with your director. Sign in once they approve it.'
+      : '',
+  );
+  const [issue, setIssue] = useState('');
+  const office = workspace();
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -58,7 +72,11 @@ export default function LoginPage() {
         if (defaults) {
           setSignUpFullName(defaults.name);
           setSignUpEmail(defaults.email);
-          window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+          window.history.replaceState(
+            window.history.state,
+            '',
+            window.location.pathname + window.location.search,
+          );
         }
       });
     }
@@ -66,6 +84,8 @@ export default function LoginPage() {
 
   const handleSignInSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setIssue('');
+    setNotice('');
     if (!signInEmail.trim()) {
       toast.error('Please enter your email address');
       return;
@@ -78,20 +98,44 @@ export default function LoginPage() {
     try {
       const user = await crmService.loginWithCredentials(
         signInEmail.trim(),
-        signInPassword
+        signInPassword,
+        mfa ? String(new FormData(e.currentTarget as HTMLFormElement).get('factor')) : undefined,
       );
+      try {
+        localStorage.setItem('nest-last-office', office);
+      } catch {}
       toast.success(`Welcome back, ${user.full_name}!`);
-      router.push('/');
+      router.push(
+        new URLSearchParams(location.search).has('welcome') && user.role === 'admin'
+          ? '/company'
+          : '/',
+      );
     } catch (err: unknown) {
+      if (err instanceof ApiClientError && err.code?.startsWith('MFA_')) {
+        setMfa(err.code);
+        if (!mfa) return;
+      }
       const message = err instanceof Error ? err.message : 'Invalid credentials';
-      toast.error(message);
+      setIssue(message);
     } finally {
       setLoading(false);
     }
   };
 
+  async function sendCode(address: string, purpose: 'reset' | 'staff') {
+    const email = address.trim();
+    const response = await apiRequest<{ local: boolean }>('/auth/code', {
+      method: 'POST',
+      auth: false,
+      body: JSON.stringify({ email, purpose }),
+    });
+    setDelivery({ email, local: response.local });
+  }
+
   const handleSignUpSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setIssue('');
+    setNotice('');
 
     if (!signUpFullName.trim()) {
       toast.error('Please enter your full name');
@@ -101,8 +145,8 @@ export default function LoginPage() {
       toast.error('Please enter your work email');
       return;
     }
-    if (!signUpPassword || signUpPassword.length < 6) {
-      toast.error('Password must be at least 6 characters long');
+    if (!signUpPassword || signUpPassword.length < 8) {
+      toast.error('Password must be at least 8 characters long');
       return;
     }
     if (signUpPassword !== signUpConfirmPassword) {
@@ -112,26 +156,25 @@ export default function LoginPage() {
 
     setLoading(true);
     try {
-      const result = await crmService.signUpWithCredentials({
+      if (!delivery) return await sendCode(signUpEmail, 'staff');
+      await crmService.signUpWithCredentials({
+        code: String(new FormData(e.currentTarget as HTMLFormElement).get('verification')),
         fullName: signUpFullName.trim(),
         email: signUpEmail.trim(),
         password: signUpPassword,
         phone: signUpPhone.trim() || undefined,
       });
 
-      if (result.requiresEmailConfirmation) {
-        toast.success('Account registered! Please verify your email. An administrator will assign your workspace role.', {
-          duration: 6000,
-        });
-        setMode('signin');
-        setSignInEmail(signUpEmail.trim());
-      } else {
-        toast.info('Registration received. Ask your director for a verification link before signing in.');
-        setMode('signin');setSignInEmail(signUpEmail.trim());
-      }
+      setMode('signin');
+      setSignInEmail(signUpEmail.trim());
+      setSignInPassword('');
+      setSignUpPassword('');
+      setSignUpConfirmPassword('');
+      setDelivery(undefined);
+      setNotice('Your request is with your director. Sign in once they approve it.');
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Registration failed';
-      toast.error(message);
+      setIssue(message);
     } finally {
       setLoading(false);
     }
@@ -140,7 +183,7 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-background">
       {/* Left side: Executive Brand Showcase */}
-      <div className="relative lg:w-1/2 flex flex-col justify-between p-8 sm:p-12 lg:p-16 bg-[#091a2b] text-[#f1f3f4] overflow-hidden">
+      <div className="relative lg:w-1/2 flex flex-col justify-between p-5 lg:p-14 bg-[#091a2b] text-[#f1f3f4] overflow-hidden">
         {/* Subtle Ambient background tints */}
         <div className="absolute top-0 right-0 -mr-20 -mt-20 w-96 h-96 bg-[#005163]/25 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute bottom-0 left-0 -ml-20 -mb-20 w-80 h-80 bg-[#3b4876]/20 rounded-full blur-3xl pointer-events-none" />
@@ -152,7 +195,7 @@ export default function LoginPage() {
         </div>
 
         {/* Middle marketing & features hero */}
-        <div className="relative z-10 my-10 lg:my-0 max-w-lg space-y-6">
+        <div className="relative z-10 hidden lg:block max-w-lg space-y-6">
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#172a3d] border border-[#1f3549] text-xs font-semibold text-[#f1f3f4]">
             <Building className="h-3.5 w-3.5 text-[#005163]" /> Professional Real Estate Workspace
           </div>
@@ -162,7 +205,8 @@ export default function LoginPage() {
           </h1>
 
           <p className="text-sm sm:text-base text-[#a8aeaf] leading-relaxed font-normal">
-            A reliable partner for real estate sales teams, ensuring more closed deals, streamlined pipelines, and zero missed follow-ups.
+            A reliable partner for real estate sales teams, ensuring more closed deals, streamlined
+            pipelines, and zero missed follow-ups.
           </p>
 
           {/* Value cards */}
@@ -187,7 +231,7 @@ export default function LoginPage() {
         </div>
 
         {/* Bottom footer credit */}
-        <div className="relative z-10 flex items-center justify-between text-xs text-[#a8aeaf] border-t border-[#1f3549] pt-4">
+        <div className="relative z-10 hidden lg:flex items-center justify-between text-xs text-[#a8aeaf] border-t border-[#1f3549] pt-4">
           <span>Enterprise Real Estate Suite</span>
           <span className="flex items-center gap-1.5">
             <span className="h-2 w-2 rounded-full bg-emerald-500" /> Secure Workspace
@@ -196,211 +240,419 @@ export default function LoginPage() {
       </div>
 
       {/* Right side: Modern Sign-In / Sign-Up Card */}
-      <div className="flex-1 flex items-center justify-center p-6 sm:p-10 lg:p-14 bg-muted/20">
+      <div className="flex-1 flex items-center justify-center p-5 sm:p-10 lg:p-14 bg-muted/20">
         <div className="w-full max-w-md space-y-6">
           {/* Header & Mode Switcher Tabs */}
           <div className="space-y-4">
             <div className="text-left space-y-1.5">
               <h2 className="text-2xl font-bold tracking-tight text-foreground">
-                {mode === 'signin' ? 'Sign In to NestCRM' : 'Create an Account'}
+                {delivery
+                  ? 'Check your email'
+                  : reset
+                    ? 'Set your password'
+                    : mode === 'signin'
+                      ? 'Sign in to NestCRM'
+                      : 'Join your team'}
               </h2>
               <p className="text-xs sm:text-sm text-muted-foreground">
-                {mode === 'signin'
-                  ? 'Access your property inventory and active buyer pipelines.'
-                  : 'Join your real estate sales team and manage property deals.'}
+                {delivery
+                  ? 'Enter the verification code below.'
+                  : reset
+                    ? 'Start with the email your company uses for this office.'
+                    : mode === 'signin'
+                      ? 'Use your work email and password.'
+                      : 'Your director will review your request before you can sign in.'}
               </p>
             </div>
 
-            {/* Segmented Control Tabs */}
-            <div className="grid grid-cols-2 p-1 rounded-xl bg-muted/80 border border-border">
-              <button
-                type="button"
-                onClick={() => setMode('signin')}
-                className={`py-2 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-2 cursor-pointer ${
-                  mode === 'signin'
-                    ? 'bg-card text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
+            <details className="group rounded-xl border bg-card text-sm">
+              <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-2 p-3">
+                <span className="break-all font-medium">
+                  {office === 'main'
+                    ? 'Default office'
+                    : office === '_invalid'
+                      ? 'Check your company link'
+                      : 'Signing in to ' + office}
+                </span>
+                <span className="text-xs font-semibold text-primary">Change office</span>
+              </summary>
+              <form
+                className="space-y-3 border-t p-3"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const address = String(new FormData(e.currentTarget).get('office')).trim();
+                  let code = address.toLowerCase();
+                  try {
+                    const link = new URL(address);
+                    code =
+                      link.origin === location.origin && link.pathname === '/login' && !link.hash
+                        ? (link.searchParams.get('w') ?? 'main')
+                        : '';
+                  } catch {}
+                  if (!/^[a-z][a-z0-9-]{2,31}$/.test(code)) {
+                    setIssue(
+                      'Enter your office code or paste the sign-in link from your director.',
+                    );
+                    return;
+                  }
+                  location.assign('/login?w=' + code + (mode === 'signup' ? '&mode=signup' : ''));
+                }}
               >
-                <LogIn className="h-3.5 w-3.5" />
-                Sign In
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode('signup')}
-                className={`py-2 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-2 cursor-pointer ${
-                  mode === 'signup'
-                    ? 'bg-card text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                <UserPlus className="h-3.5 w-3.5" />
-                Sign Up
-              </button>
-            </div>
+                <label htmlFor="workspace" className="block text-xs">
+                  Paste the team sign-in link or enter your office code.
+                </label>
+                <Input
+                  required
+                  name="office"
+                  id="workspace"
+                  placeholder="Company link or code"
+                  autoComplete="off"
+                />
+                <div className="flex items-center justify-between">
+                  <a href="/login?w=main" className="text-xs font-medium text-primary">
+                    Use default office
+                  </a>
+                  <Button type="submit" size="sm">
+                    Switch office
+                  </Button>
+                </div>
+              </form>
+            </details>
+            {notice && (
+              <p role="status" className="rounded-xl bg-primary/10 p-3 text-sm">
+                {notice}
+              </p>
+            )}
+            {issue && (
+              <p role="alert" className="text-sm text-destructive">
+                {issue}
+              </p>
+            )}
           </div>
-
           {/* ===================== SIGN IN VIEW ===================== */}
           {mode === 'signin' ? (
             <div className="space-y-6">
               {/* Form */}
-              <form onSubmit={handleSignInSubmit} className="space-y-4">
-                <div className="space-y-1.5">
-                  <Label htmlFor="signin-email" className="text-xs font-medium text-foreground">
-                    Work Email Address
-                  </Label>
-                  <div className="relative">
-                    <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                    <Input
-                      id="signin-email"
-                      type="email"
-                      value={signInEmail}
-                      onChange={(e) => setSignInEmail(e.target.value)}
-                      placeholder="e.g. sarah@nestcrm.com"
-                      className="pl-9 h-10 text-sm bg-card rounded-xl border-border"
-                      required
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <Label htmlFor="signin-password" className="text-xs font-medium text-foreground">
-                      Password
-                    </Label>
-                  </div>
-                  <div className="relative">
-                    <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                    <Input
-                      id="signin-password"
-                      type={showSignInPassword ? 'text' : 'password'}
-                      value={signInPassword}
-                      onChange={(e) => setSignInPassword(e.target.value)}
-                      placeholder="Enter your account password"
-                      className="pl-9 pr-10 h-10 text-sm bg-card rounded-xl border-border"
-                      required
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowSignInPassword(!showSignInPassword)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition"
-                      tabIndex={-1}
-                    >
-                      {showSignInPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
-                </div>
-
-                <Button
-                  type="submit"
-                  disabled={loading}
-                  className="w-full h-11 rounded-xl text-sm font-semibold shadow-md shadow-primary/20 gap-2 cursor-pointer bg-primary text-primary-foreground hover:bg-primary/90"
+              {reset ? (
+                <form
+                  className="space-y-4"
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setLoading(true);
+                    const data = new FormData(e.currentTarget);
+                    try {
+                      setIssue('');
+                      if (!delivery) return await sendCode(signInEmail, 'reset');
+                      await apiRequest('/auth/reset', {
+                        method: 'POST',
+                        auth: false,
+                        body: JSON.stringify({
+                          email: signInEmail,
+                          password: data.get('newPassword'),
+                          code: data.get('verification'),
+                        }),
+                      });
+                      setDelivery(undefined);
+                      setReset(false);
+                      setSignInPassword('');
+                      setIssue('');
+                      setNotice('Password saved. Sign in with your new password.');
+                    } catch (err) {
+                      setIssue(err instanceof Error ? err.message : 'Try again.');
+                    } finally {
+                      setLoading(false);
+                    }
+                  }}
                 >
-                  <KeyRound className="h-4 w-4" />
-                  {loading ? 'Authenticating...' : 'Sign In to Workspace'}
-                  <ArrowRight className="h-4 w-4 ml-auto" />
-                </Button>
-              </form>
+                  {!delivery ? (
+                    <>
+                      <Input
+                        required
+                        type="email"
+                        autoComplete="email"
+                        aria-label="Work email"
+                        placeholder="Work email"
+                        value={signInEmail}
+                        onChange={(e) => {
+                          setMfa('');
+                          setSignInEmail(e.target.value);
+                        }}
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <EmailCode
+                        {...delivery}
+                        edit={() => {
+                          setIssue('');
+                          setDelivery(undefined);
+                        }}
+                      />
+                      <Label htmlFor="newPassword">New password</Label>
+                      <Input
+                        required
+                        id="newPassword"
+                        name="newPassword"
+                        type="password"
+                        autoComplete="new-password"
+                        minLength={14}
+                        maxLength={128}
+                        placeholder="New password · 14 characters minimum"
+                      />
+                    </>
+                  )}
+                  <Button disabled={loading} type="submit">
+                    {loading ? 'Please wait…' : delivery ? 'Save password' : 'Send code'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => {
+                      setReset(false);
+                      setIssue('');
+                      setDelivery(undefined);
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                </form>
+              ) : (
+                <form onSubmit={handleSignInSubmit} className="space-y-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="signin-email" className="text-xs font-medium text-foreground">
+                      Work Email Address
+                    </Label>
+                    <div className="relative">
+                      <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                      <Input
+                        id="signin-email"
+                        type="email"
+                        value={signInEmail}
+                        autoComplete="username"
+                        onChange={(e) => {
+                          setMfa('');
+                          setSignInEmail(e.target.value);
+                        }}
+                        placeholder="e.g. sarah@nestcrm.com"
+                        className="pl-9 h-10 text-sm bg-card rounded-xl border-border"
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <Label
+                        htmlFor="signin-password"
+                        className="text-xs font-medium text-foreground"
+                      >
+                        Password
+                      </Label>
+                      <button
+                        type="button"
+                        className="text-xs font-medium text-primary"
+                        onClick={() => {
+                          setMfa('');
+                          setIssue('');
+                          setReset(true);
+                        }}
+                      >
+                        Forgot password?
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                      <Input
+                        id="signin-password"
+                        type={showSignInPassword ? 'text' : 'password'}
+                        value={signInPassword}
+                        autoComplete="current-password"
+                        onChange={(e) => {
+                          setMfa('');
+                          setSignInPassword(e.target.value);
+                        }}
+                        placeholder="Enter your account password"
+                        className="pl-9 pr-10 h-10 text-sm bg-card rounded-xl border-border"
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowSignInPassword(!showSignInPassword)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition"
+                        aria-label="Show or hide password"
+                      >
+                        {showSignInPassword ? (
+                          <EyeOff className="h-4 w-4" />
+                        ) : (
+                          <Eye className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                  {mfa && (
+                    <label className="block space-y-2 rounded-xl border bg-card p-3 text-sm">
+                      <span>
+                        {mfa === 'MFA_EMAIL'
+                          ? 'Enter the 8-digit code sent to ' + signInEmail
+                          : 'Open your authenticator app and enter your current code, or use a recovery code.'}
+                      </span>
+                      <Input
+                        name="factor"
+                        required
+                        autoComplete="one-time-code"
+                        placeholder={
+                          mfa === 'MFA_EMAIL'
+                            ? '8-digit code from email'
+                            : 'Authenticator or recovery code'
+                        }
+                        autoFocus
+                      />
+                    </label>
+                  )}
+
+                  <Button
+                    type="submit"
+                    disabled={loading}
+                    className="w-full h-11 rounded-xl text-sm font-semibold shadow-md shadow-primary/20 gap-2 cursor-pointer bg-primary text-primary-foreground hover:bg-primary/90"
+                  >
+                    <KeyRound className="h-4 w-4" />
+                    {loading ? 'Signing in…' : mfa ? 'Verify and sign in' : 'Sign in'}
+                    <ArrowRight className="h-4 w-4 ml-auto" />
+                  </Button>
+                </form>
+              )}
             </div>
           ) : (
             /* ===================== SIGN UP VIEW ===================== */
             <form onSubmit={handleSignUpSubmit} className="space-y-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="signup-name" className="text-xs font-medium text-foreground">
-                  Full Name
-                </Label>
-                <div className="relative">
-                  <User className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                  <Input
-                    id="signup-name"
-                    type="text"
-                    value={signUpFullName}
-                    onChange={(e) => setSignUpFullName(e.target.value)}
-                    placeholder="e.g. Alex Morgan"
-                    className="pl-9 h-10 text-sm bg-card rounded-xl border-border"
-                    required
-                  />
-                </div>
-              </div>
+              {!delivery ? (
+                <>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="signup-name" className="text-xs font-medium text-foreground">
+                      Full Name
+                    </Label>
+                    <div className="relative">
+                      <User className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                      <Input
+                        id="signup-name"
+                        autoComplete="name"
+                        minLength={2}
+                        maxLength={100}
+                        type="text"
+                        value={signUpFullName}
+                        onChange={(e) => setSignUpFullName(e.target.value)}
+                        placeholder="e.g. Alex Morgan"
+                        className="pl-9 h-10 text-sm bg-card rounded-xl border-border"
+                        required
+                      />
+                    </div>
+                  </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="signup-email" className="text-xs font-medium text-foreground">
-                  Work Email Address
-                </Label>
-                <div className="relative">
-                  <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                  <Input
-                    id="signup-email"
-                    type="email"
-                    value={signUpEmail}
-                    onChange={(e) => setSignUpEmail(e.target.value)}
-                    placeholder="alex@company.com"
-                    className="pl-9 h-10 text-sm bg-card rounded-xl border-border"
-                    required
-                  />
-                </div>
-              </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="signup-email" className="text-xs font-medium text-foreground">
+                      Work Email Address
+                    </Label>
+                    <div className="relative">
+                      <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                      <Input
+                        id="signup-email"
+                        autoComplete="email"
+                        type="email"
+                        value={signUpEmail}
+                        onChange={(e) => setSignUpEmail(e.target.value)}
+                        placeholder="alex@company.com"
+                        className="pl-9 h-10 text-sm bg-card rounded-xl border-border"
+                        required
+                      />
+                    </div>
+                  </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="signup-phone" className="text-xs font-medium text-foreground">
-                  Phone / Mobile (Optional)
-                </Label>
-                <div className="relative">
-                  <Phone className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                  <Input
-                    id="signup-phone"
-                    type="tel"
-                    value={signUpPhone}
-                    onChange={(e) => setSignUpPhone(e.target.value)}
-                    placeholder="+1 (555) 000-0000"
-                    className="pl-9 h-10 text-sm bg-card rounded-xl border-border"
-                  />
-                </div>
-              </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="signup-phone" className="text-xs font-medium text-foreground">
+                      Phone / Mobile (Optional)
+                    </Label>
+                    <div className="relative">
+                      <Phone className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                      <Input
+                        id="signup-phone"
+                        type="tel"
+                        value={signUpPhone}
+                        onChange={(e) => setSignUpPhone(e.target.value)}
+                        autoComplete="tel"
+                        maxLength={30}
+                        placeholder="Your phone number"
+                        className="pl-9 h-10 text-sm bg-card rounded-xl border-border"
+                      />
+                    </div>
+                  </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="signup-password" className="text-xs font-medium text-foreground">
-                  Password (min 6 characters)
-                </Label>
-                <div className="relative">
-                  <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                  <Input
-                    id="signup-password"
-                    type={showSignUpPassword ? 'text' : 'password'}
-                    value={signUpPassword}
-                    onChange={(e) => setSignUpPassword(e.target.value)}
-                    placeholder="Create a strong password"
-                    className="pl-9 pr-10 h-10 text-sm bg-card rounded-xl border-border"
-                    required
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowSignUpPassword(!showSignUpPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition"
-                    tabIndex={-1}
-                  >
-                    {showSignUpPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                </div>
-              </div>
+                  <div className="space-y-1.5">
+                    <Label
+                      htmlFor="signup-password"
+                      className="text-xs font-medium text-foreground"
+                    >
+                      Password (min 6 characters)
+                    </Label>
+                    <div className="relative">
+                      <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                      <Input
+                        id="signup-password"
+                        type={showSignUpPassword ? 'text' : 'password'}
+                        value={signUpPassword}
+                        onChange={(e) => setSignUpPassword(e.target.value)}
+                        minLength={8}
+                        maxLength={128}
+                        autoComplete="new-password"
+                        placeholder="At least 8 characters"
+                        className="pl-9 pr-10 h-10 text-sm bg-card rounded-xl border-border"
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowSignUpPassword(!showSignUpPassword)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition"
+                        aria-label="Show or hide password"
+                      >
+                        {showSignUpPassword ? (
+                          <EyeOff className="h-4 w-4" />
+                        ) : (
+                          <Eye className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="signup-confirm-password" className="text-xs font-medium text-foreground">
-                  Confirm Password
-                </Label>
-                <div className="relative">
-                  <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                  <Input
-                    id="signup-confirm-password"
-                    type={showSignUpPassword ? 'text' : 'password'}
-                    value={signUpConfirmPassword}
-                    onChange={(e) => setSignUpConfirmPassword(e.target.value)}
-                    placeholder="Confirm your password"
-                    className="pl-9 h-10 text-sm bg-card rounded-xl border-border"
-                    required
-                  />
-                </div>
-              </div>
+                  <div className="space-y-1.5">
+                    <Label
+                      htmlFor="signup-confirm-password"
+                      className="text-xs font-medium text-foreground"
+                    >
+                      Confirm Password
+                    </Label>
+                    <div className="relative">
+                      <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                      <Input
+                        id="signup-confirm-password"
+                        autoComplete="new-password"
+                        type={showSignUpPassword ? 'text' : 'password'}
+                        value={signUpConfirmPassword}
+                        onChange={(e) => setSignUpConfirmPassword(e.target.value)}
+                        placeholder="Confirm your password"
+                        className="pl-9 h-10 text-sm bg-card rounded-xl border-border"
+                        required
+                      />
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <EmailCode
+                  {...delivery}
+                  edit={() => {
+                    setDelivery(undefined);
+                    setIssue('');
+                  }}
+                />
+              )}
 
               <Button
                 type="submit"
@@ -408,29 +660,41 @@ export default function LoginPage() {
                 className="w-full h-11 rounded-xl text-sm font-semibold shadow-md shadow-primary/20 gap-2 cursor-pointer bg-primary text-primary-foreground hover:bg-primary/90 mt-2"
               >
                 <UserPlus className="h-4 w-4" />
-                {loading ? 'Creating Account...' : 'Create Account & Access CRM'}
+                {loading ? 'Please wait…' : delivery ? 'Verify and request access' : 'Send code'}
                 <ArrowRight className="h-4 w-4 ml-auto" />
               </Button>
             </form>
           )}
 
-          {/* Footer Assistance */}
-          <div className="p-3.5 rounded-xl bg-card border border-border/80 text-[11px] text-muted-foreground flex items-center justify-between">
-            <span>Need assistance with your credentials?</span>
-            <button
-              type="button"
-              onClick={() => {
-                if (mode === 'signin') {
-                  setMode('signup');
-                } else {
-                  setMode('signin');
-                }
-              }}
-              className="text-primary font-semibold hover:underline cursor-pointer"
-            >
-              {mode === 'signin' ? 'Sign Up for Access' : 'Sign In instead'}
-            </button>
-          </div>
+          {!reset && (
+            <div className="space-y-3 border-t pt-5 text-sm text-muted-foreground">
+              <p>
+                {mode === 'signin' ? 'Joining an existing team? ' : 'Already have an account? '}
+                <button
+                  className="font-semibold text-primary"
+                  type="button"
+                  onClick={() => {
+                    setDelivery(undefined);
+                    setMode(mode === 'signin' ? 'signup' : 'signin');
+                    setIssue('');
+                    setNotice('');
+                    setMfa('');
+                  }}
+                >
+                  {mode === 'signin' ? 'Request access' : 'Sign in'}
+                </button>
+              </p>
+              <p>
+                Setting up a business?{' '}
+                <a className="font-semibold text-primary" href="/register">
+                  Register a company
+                </a>
+              </p>
+              <a className="inline-block text-xs font-medium text-primary" href="/portal">
+                Customer portal →
+              </a>
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -1,3 +1,4 @@
+import {useBrand} from '@/lib/branding';
 import { useEffect, useState } from 'react';
 import mapboxgl from 'mapbox-gl';
 import { toast } from 'sonner';
@@ -15,7 +16,7 @@ import { useMap } from './useMap';
 import type { PropertyUnit } from '@/lib/types/crm';
 
 export default function LocationEditor({ unit, close }: { unit: PropertyUnit; close: () => void }) {
-  const [initial, setInitial] = useState<LocationData | null>();
+  const identity=useBrand();const [initial, setInitial] = useState<LocationData | null>();
   const [error, setError] = useState('');
   useEffect(() => {
     const c = new AbortController();
@@ -62,19 +63,19 @@ export default function LocationEditor({ unit, close }: { unit: PropertyUnit; cl
           (initial === undefined ? (
             'Loading location…'
           ) : (
-            <Editor unit={unit} initial={initial} close={close} />
+            <Editor currency={identity.currency} unit={unit} initial={initial} close={close} />
           ))}
       </DialogContent>
     </Dialog>
   );
 }
-function Editor({
+function Editor({currency,
   unit,
   initial,
   close,
 }: {
   unit: PropertyUnit;
-  initial: LocationData | null;
+  currency?:string; initial: LocationData | null;
   close: () => void;
 }) {
   const { container, map, problem, reload } = useMap();
@@ -190,7 +191,7 @@ function Editor({
       <p className="text-muted-foreground">
         Click the map or drag the marker. Coordinates can also be entered manually.
       </p>
-      <div className="grid grid-cols-2 gap-3 [&_input]:mt-1 [&_input]:w-full [&_input]:rounded-md [&_input]:border [&_input]:p-2">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 [&_input]:mt-1 [&_input]:w-full [&_input]:rounded-md [&_input]:border [&_input]:p-2">
         {(['address', 'country', 'city', 'neighborhood', 'lng', 'lat'] as const).map((k) => {
           const geo = k === 'lng' || k === 'lat';
           const max = k === 'lng' ? 180 : 90;
@@ -224,7 +225,7 @@ function Editor({
             required
             pattern="[a-zA-Z]{3}"
             name="currency"
-            defaultValue={initial?.currency ?? 'USD'}
+            defaultValue={initial?.currency ?? currency ?? 'USD'}
           />
         </label>
         {(['bedrooms', 'bathrooms'] as const).map((k) => (

@@ -32,6 +32,8 @@ const modes = [
   ['message', 'WhatsApp draft', MessageCircle],
   ['listing', 'Listing copy', Building2],
   ['insights', 'Lead insights', Lightbulb],
+  ['priorities','My priorities',Sun],
+  ['coaching','Visit coaching',ChartColumn],
   ['briefing', 'Daily briefing', Sun],
   ['ask', 'Ask dashboard', ChartColumn],
 ] as const;
@@ -248,7 +250,8 @@ function Tool({ mode, current }: { mode: Mode; current?: string }) {
               }}
             />
           ))}
-        {mode !== 'search' && (
+        {mode==='priorities'?<p className="text-sm text-muted-foreground">See up to ten follow-ups and visits due within 24 hours, including overdue follow-ups. Upcoming visits within two hours come first. This stays inside NestCRM.</p>:<>
+{mode !== 'search' && (
           <label className="flex items-center justify-between text-sm">
             Response language
             <select
@@ -284,9 +287,9 @@ function Tool({ mode, current }: { mode: Mode; current?: string }) {
               ? ' and unit specifications'
               : mode === 'search'
                 ? ' only'
-                : ' and dashboard totals'}
+                :mode==='coaching'?' and visit status counts': ' and dashboard totals'}
           . Leave out personal contact details. Review drafts before sharing.
-        </p>
+        </p></>}
         <Button
           type="submit"
           className="w-full rounded-xl"
@@ -295,7 +298,7 @@ function Tool({ mode, current }: { mode: Mode; current?: string }) {
           }
         >
           {busy ? <LoaderCircle className="animate-spin" /> : <Sparkles />}
-          {busy ? 'Working…' : mode === 'search' ? 'Search inventory' : 'Generate'}
+          {busy ? 'Working…' : mode === 'search' ? 'Search inventory' : mode==='priorities'?'Show priorities':'Generate'}
         </Button>
       </fieldset>
       {error && (

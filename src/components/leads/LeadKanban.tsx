@@ -1,4 +1,5 @@
 'use client';
+import {can} from '@/lib/permissions';
 import {Priority} from './Priority';
 
 import { formatLeadBudget } from '@/lib/lead-budget';
@@ -133,7 +134,7 @@ export function LeadKanban({ leads, onStageChange, onBookLead }: LeadKanbanProps
                   return (
                     <Card
                       key={lead.id}
-                      draggable={true}
+                      draggable={can('edit')}
                       onDragStart={(e) => handleDragStart(e, lead)}
                       onDragEnd={handleDragEnd}
                       className={`border-border/80 shadow-2xs hover:shadow-sm transition-all duration-150 bg-card group cursor-grab active:cursor-grabbing relative ${
@@ -203,7 +204,7 @@ export function LeadKanban({ leads, onStageChange, onBookLead }: LeadKanbanProps
                           </Link>
 
                           <div className="flex items-center gap-1">
-                            {stage !== 'Booked' && stage !== 'Lost' && (
+                            {can('book') && stage !== 'Booked' && stage !== 'Lost' && (
                               <Button
                                 size="sm"
                                 variant="outline"
@@ -216,7 +217,7 @@ export function LeadKanban({ leads, onStageChange, onBookLead }: LeadKanbanProps
                             )}
 
                             {/* Quick Advance Button */}
-                            {stage !== 'Booked' && stage !== 'Lost' && (
+                            {can('edit') && stage !== 'Booked' && stage !== 'Lost' && (
                               <Button
                                 size="sm"
                                 variant="ghost"

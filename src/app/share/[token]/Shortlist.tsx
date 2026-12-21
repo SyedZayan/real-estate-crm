@@ -1,5 +1,6 @@
 'use client';
 /* eslint-disable @next/next/no-img-element -- Client-approved gallery hosts */
+import {useBrand} from '@/lib/branding';
 import { useState } from 'react';
 import { Download, MapPin, MessageCircle, Building2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -69,7 +70,7 @@ function Gallery({ home }: { home: Home }) {
   );
 }
 export default function Shortlist({ data }: { data: Selection }) {
-  const [busy, setBusy] = useState(false);
+  const identity=useBrand();const [busy, setBusy] = useState(false);
   async function download() {
     setBusy(true);
     try {
@@ -85,10 +86,9 @@ export default function Shortlist({ data }: { data: Selection }) {
       <header className="bg-[#091a2b] text-white">
         <div className="mx-auto max-w-5xl px-5 py-8 sm:py-12">
           <div className="flex items-center gap-2 font-bold">
-            <Building2 className="text-teal-300" />
-            NestCRM
+            {identity.logo?<img className="size-10 rounded-lg bg-white object-contain" alt="" src={identity.logo}/>:<Building2 className="text-teal-300" />}{identity.company}
           </div>
-          <h1 className="mt-8 break-words text-3xl font-bold sm:text-4xl">{data.title}</h1>
+          <p className="mt-2 break-words text-sm">{identity.contact} {identity.address}</p><h1 className="mt-8 break-words text-3xl font-bold sm:text-4xl">{data.title}</h1>
           <p className="my-4 text-sm text-slate-300">
             Prepared by {data.agent} · {data.items.length} available · Valid until{' '}
             {data.expires.slice(0, 10)} UTC

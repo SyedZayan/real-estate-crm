@@ -1,4 +1,5 @@
 'use client';
+import {can} from '@/lib/permissions';
 import {Priority} from './Priority';
 
 import { formatLeadBudget } from '@/lib/lead-budget';
@@ -99,7 +100,7 @@ export function LeadTable({ leads, onStageChange, onBookLead }: LeadTableProps) 
               <TableCell>
                 <div className="flex items-center gap-2">
                   <StageBadge stage={lead.stage} />
-                  {lead.stage !== 'Booked' && lead.stage !== 'Lost' && (
+                  {can('edit') && lead.stage !== 'Booked' && lead.stage !== 'Lost' && (
                     <Select
                       value={lead.stage}
                       onValueChange={(val) => val && onStageChange(lead.id, val as LeadStage)}
@@ -121,7 +122,7 @@ export function LeadTable({ leads, onStageChange, onBookLead }: LeadTableProps) 
 
               <TableCell className="text-right">
                 <div className="flex items-center justify-end gap-1.5">
-                  {lead.stage !== 'Booked' && lead.stage !== 'Lost' && (
+                  {can('book') && lead.stage !== 'Booked' && lead.stage !== 'Lost' && (
                     <Button
                       size="sm"
                       variant="outline"

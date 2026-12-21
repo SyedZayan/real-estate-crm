@@ -4,6 +4,7 @@ import dynamic from 'next/dynamic';
 import { Sparkles } from 'lucide-react';
 import React from 'react';
 import { usePathname, useRouter } from 'next/navigation';
+import {canVisit,can} from '@/lib/permissions';
 import { crmService } from '@/lib/crm-service';
 import { AppSidebar } from './AppSidebar';
 import { AppHeader } from './AppHeader';
@@ -15,6 +16,7 @@ interface DashboardShellProps {
   actionButton?: React.ReactNode;
 }
 
+const Notice=dynamic(()=>import('@/components/team/SubscriptionNotice'),{ssr:false});
 const Assistant=dynamic(()=>import('@/components/nestai/Assistant'),{ssr:false});
 
 export function DashboardShell({
@@ -70,7 +72,7 @@ export function DashboardShell({
   }
 
   // If user registered but has not been assigned a role by the administrator yet
-  if (userRole === 'pending' || userRole === 'inactive' || (pathname === '/team' && userRole !== 'admin')) {
+  if (userRole === 'pending' || userRole === 'inactive' || (['/team','/company'].includes(pathname) && userRole !== 'admin')) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background p-4 sm:p-6">
         <div className="w-full max-w-md p-6 sm:p-8 rounded-3xl border border-border/80 bg-card shadow-lg text-center space-y-5">
@@ -107,6 +109,7 @@ export function DashboardShell({
     );
   }
 
+  if(!canVisit(pathname))return <main className="grid min-h-screen place-content-center gap-4 text-center"><h1 className="text-xl font-semibold">Access restricted</h1><p>Ask your director about access to this page.</p><button className="text-primary" onClick={()=>router.replace('/')}>Return to overview</button></main>;
   return (
     <div className="min-h-screen flex bg-muted/30">
       {/* Sidebar (desktop static + mobile drawer) */}
@@ -127,16 +130,16 @@ export function DashboardShell({
         <AppHeader
           title={title}
           subtitle={subtitle}
-          actionButton={actionButton}
+          actionButton={pathname==='/properties'&&can('assistant')?<>{actionButton}<button type="button" aria-label="Open NestAI" title="NestAI" onClick={()=>showAssistant(true)} className="inline-flex items-center gap-1.5 rounded-full bg-primary p-2 text-xs font-semibold text-primary-foreground hover:bg-primary/90"><Sparkles size={16}/><span className="sm:hidden xl:inline">NestAI</span></button></>:actionButton}
           onMenuClick={() => setSidebarOpen(true)}
         />
         <main className="flex-1 px-4 py-4 sm:px-6 sm:py-6 lg:px-8 lg:py-8 max-w-7xl w-full mx-auto space-y-6 overflow-x-clip">
-          {children}
+          {pathname==='/'&&userRole==='admin'&&<Notice/>}{children}
         </main>
-        <button type="button" aria-label="Open NestAI" onClick={()=>showAssistant(true)}
+        {pathname!=='/properties'&&can('assistant')&&<button type="button" aria-label="Open NestAI" onClick={()=>showAssistant(true)}
           className="fixed bottom-5 right-5 z-30 flex items-center gap-2 rounded-full bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground shadow-lg ring-1 ring-white/20 hover:bg-primary/90">
           <Sparkles size={18}/><span className="hidden sm:inline">NestAI</span>
-        </button>
+        </button>}
         {assistant&&<Assistant key={pathname} close={()=>showAssistant(false)} current={pathname.match(/^\/leads\/([\da-f-]{36})$/i)?.[1]}/>}
 
       </div>

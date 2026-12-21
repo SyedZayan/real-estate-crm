@@ -1,4 +1,5 @@
 'use client';
+import { useLive } from '@/lib/live';
 
 import {formatLeadBudget} from '@/lib/lead-budget';
 import { money } from '@/lib/booking-report';
@@ -39,6 +40,7 @@ function BookingForm({
   defaultUnitId,
   onBookingSuccess,
 }: BookingModalProps) {
+  const live = useLive('bookings');
   const [leads, setLeads] = useState<Lead[]>([]);
   const [availableUnits, setAvailableUnits] = useState<PropertyUnit[]>([]);
   const [selectedLeadId, setSelectedLeadId] = useState<string>(defaultLeadId || '');
@@ -59,17 +61,12 @@ function BookingForm({
         );
         setLeads(eligible);
         setAvailableUnits(units);
-        setSelectedLeadId(defaultLeadId ?? '');
-        setSelectedUnitId(defaultUnitId ?? '');
-        setConflictError(null);
-        setNotes('');
-        setBookingAmount('');
       },
     );
     return () => {
       active = false;
     };
-  }, [isOpen, defaultLeadId, defaultUnitId]);
+  }, [isOpen, defaultLeadId, live]);
 
   const handleUnitChange = (unitId: string) => {
     setSelectedUnitId(unitId);
@@ -150,7 +147,7 @@ function BookingForm({
       <DialogContent className="sm:max-w-[540px] w-[calc(100vw-2rem)] max-h-[90dvh] overflow-y-auto p-4 sm:p-6 bg-card text-card-foreground border-border">
         <DialogHeader>
           <div className="flex items-center gap-2">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300">
+            <div className="flex shrink-0 h-9 w-9 items-center justify-center rounded-lg bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300">
               <BookmarkCheck className="h-5 w-5" />
             </div>
             <div>
@@ -186,8 +183,8 @@ function BookingForm({
               Select Customer / Lead
             </Label>
             <Select value={selectedLeadId} onValueChange={(val) => val && setSelectedLeadId(val)}>
-              <SelectTrigger className="w-full min-w-0 bg-muted/50">
-                <span className="truncate text-left">
+              <SelectTrigger aria-label="Customer or lead" className="w-full min-w-0 bg-muted/50 data-[size=default]:h-auto min-h-9 whitespace-normal">
+                <span className="min-w-0 text-left">
                   {currentLead ? getLeadLabel(currentLead) : 'Choose a lead...'}
                 </span>
               </SelectTrigger>
@@ -200,7 +197,7 @@ function BookingForm({
               </SelectContent>
             </Select>
             {currentLead && (
-              <div className="text-[11px] text-muted-foreground flex items-center justify-between px-1">
+              <div className="text-[11px] text-muted-foreground flex flex-wrap items-center justify-between gap-x-2 px-1">
                 <span>
                   Budget {formatLeadBudget(currentLead)}
                 </span>
@@ -218,8 +215,8 @@ function BookingForm({
               Select Available Unit
             </Label>
             <Select value={selectedUnitId} onValueChange={(val) => val && handleUnitChange(val)}>
-              <SelectTrigger className="w-full min-w-0 bg-muted/50">
-                <span className="truncate text-left">
+              <SelectTrigger aria-label="Available unit" className="w-full min-w-0 bg-muted/50 data-[size=default]:h-auto min-h-9 whitespace-normal">
+                <span className="min-w-0 text-left">
                   {currentUnit ? getUnitLabel(currentUnit) : 'Choose an available unit...'}
                 </span>
               </SelectTrigger>
@@ -233,13 +230,13 @@ function BookingForm({
             </Select>
             {currentUnit && (
               <div className="p-3 bg-muted/50 rounded-lg border border-border/80 text-xs space-y-1">
-                <div className="flex justify-between font-medium text-foreground">
+                <div className="flex flex-wrap gap-x-2 justify-between font-medium text-foreground">
                   <span>Unit Price:</span>
-                  <span className="text-sm font-bold text-indigo-600">
+                  <span className="text-sm font-bold text-primary">
                     {money(currentUnit.price, currentUnit.unit_locations?.currency)}
                   </span>
                 </div>
-                <div className="flex justify-between text-muted-foreground text-[11px]">
+                <div className="flex flex-wrap gap-x-2 justify-between text-muted-foreground text-[11px]">
                   <span>Layout & Floor:</span>
                   <span>
                     {currentUnit.type} • Floor {currentUnit.floor} ({currentUnit.area_sqft} sqft)
@@ -283,7 +280,7 @@ function BookingForm({
             />
           </div>
 
-          <DialogFooter className="pt-4 border-t border-border flex items-center justify-between sm:justify-end gap-2">
+          <DialogFooter className="sm:items-center">
             <Button type="button" variant="outline" onClick={onClose} disabled={loading}>
               Cancel
             </Button>

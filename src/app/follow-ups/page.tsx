@@ -1,4 +1,6 @@
 'use client';
+import { useLive } from '@/lib/live';
+import {can} from '@/lib/permissions';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { CalendarDays, Clock, Check, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -33,6 +35,7 @@ export default function FollowUps() {
   const [page, setPage] = useState(0);
   const [rows, setRows] = useState<Task[]>();
   const [error, setError] = useState(false);
+  const live = useLive('leads');
   const [revision, refresh] = useState(0);
   const [dialog, setDialog] = useState<{ task: Task; move: boolean }>();
   const [saving, setSaving] = useState(false);
@@ -84,7 +87,7 @@ export default function FollowUps() {
       if (!controller.signal.aborted) setError(true);
     });
     return () => controller.abort();
-  }, [day, tab, page, kind, revision]);
+  }, [day, tab, page, kind, revision, live]);
   function restart() {
     setRows(undefined);
     setPage(0);
@@ -248,11 +251,11 @@ export default function FollowUps() {
                     <Button
                       variant="outline"
                       size="sm"
-                      onClick={() => setDialog({ task: t, move: true })}
+                      disabled={!can('tasks')} onClick={() => setDialog({ task: t, move: true })}
                     >
                       Reschedule
                     </Button>
-                    <Button size="sm" onClick={() => setDialog({ task: t, move: false })}>
+                    <Button size="sm" disabled={!can('tasks')} onClick={() => setDialog({ task: t, move: false })}>
                       <Check />
                       Complete
                     </Button>

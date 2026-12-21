@@ -1,4 +1,5 @@
 'use client';
+import {can} from '@/lib/permissions';
 import { useState, useEffect } from 'react';
 import { toast } from 'sonner';
 import dynamic from 'next/dynamic';
@@ -91,7 +92,7 @@ export function Matches({
           <Search className="size-4 text-primary" />
           Property matches
         </h3>
-        <Button variant="outline" size="sm" onClick={edit}>
+        <Button variant="outline" size="sm" disabled={!can('edit')} onClick={edit}>
           Edit preferences
         </Button>
       </div>
@@ -152,7 +153,7 @@ export function Matches({
                   Details
                 </Button>
                 {lead.stage !== 'Lost' && lead.stage !== 'Booked' && (
-                  <Button size="sm" onClick={() => book(m.unit_id)}>
+                  <Button size="sm" disabled={!can('book')} onClick={() => book(m.unit_id)}>
                     Book unit
                   </Button>
                 )}

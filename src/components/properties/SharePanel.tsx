@@ -1,4 +1,5 @@
 'use client';
+import {workspaceQuery} from '@/lib/api/client';
 import { useEffect, useState } from 'react';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -24,7 +25,7 @@ export default function SharePanel({
   const [version, refresh] = useState(0);
   const [latest, setLatest] = useState('');
   const [page, setPage] = useState(0);
-  const url = (key: string) => location.origin + '/share/' + key;
+  const url = (key: string) => location.origin + '/share/' + key + workspaceQuery();
   useEffect(() => {
 
     const client = createClient();

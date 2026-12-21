@@ -1,4 +1,6 @@
 'use client';
+import { useLive } from '@/lib/live';
+import {can} from '@/lib/permissions';
 
 import React, { useState, useEffect } from 'react';
 import { bookingPageSize, money } from '@/lib/booking-report';
@@ -13,6 +15,7 @@ import { CheckCircle2, Plus, Building, User, DollarSign, ShieldCheck } from 'luc
 import Link from 'next/link';
 
 export default function BookingsPage() {
+  const live = useLive('bookings');
   const [page, setPage] = useState(0);
   const [revision, refresh] = useState(0);
   const [report, setReport] = useState<Awaited<ReturnType<typeof crmService.getBookingPage>>>();
@@ -29,7 +32,7 @@ export default function BookingsPage() {
     crmService
       .getBookingPage(page)
       .then((data) => {
-        if (active) setReport(data);
+        if (active) { setReport(data); setFailed(false); }
       })
       .catch(() => {
         if (active) setFailed(true);
@@ -37,7 +40,7 @@ export default function BookingsPage() {
     return () => {
       active = false;
     };
-  }, [page, revision]);
+  }, [page, revision, live]);
   const bookings = report?.rows ?? [];
   const totals = report?.totals ?? [];
   const amounts = (field: 'reserved' | 'tokens') =>
@@ -52,7 +55,7 @@ export default function BookingsPage() {
 
   const headerActions = (
     <Button
-      onClick={() => setIsBookingModalOpen(true)}
+      disabled={!can('book')} onClick={() => setIsBookingModalOpen(true)}
       size="sm"
       className="h-8 text-xs font-semibold flex items-center gap-1.5 shadow-2xs whitespace-nowrap"
     >
@@ -171,6 +174,7 @@ export default function BookingsPage() {
                             <span className="font-semibold text-foreground">
                               {booking.id.replace('booking-', '#BK-')}
                             </span>
+                              {can('documents')&&<Link prefetch={false} className="block text-xs text-primary" href={'/documents?kind=Booking&target='+booking.id}>Documents</Link>}
                             <span className="text-[10px] block">
                               {new Date(booking.booking_date).toLocaleDateString()}
                             </span>

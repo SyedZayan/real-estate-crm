@@ -1,20 +1,39 @@
 const TOKEN_STORAGE_KEY = 'nestcrm_node_api_token';
 
-export function getApiBaseUrl(): string {
-  return (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1').replace(/\/+$/, '');
+export function workspace() {
+  if (typeof window === 'undefined') return 'main';
+  const external = location.pathname.startsWith('/share/') || location.pathname === '/portal';
+  const code = external
+    ? new URLSearchParams(location.search).get('w')
+    : sessionStorage.getItem('nest-workspace');
+  if (code === null) return 'main';
+  return /^[a-z][a-z0-9-]{2,31}$/.test(code) ? code : '_invalid';
+}
+export function workspaceQuery() {
+  const code = workspace();
+  return code === 'main' ? '' : '?w=' + code;
+}
+function tokenKey() {
+  return TOKEN_STORAGE_KEY + (workspace() === 'main' ? '' : ':' + workspace());
+}
+export function getApiBaseUrl(root = false): string {
+  return (
+    (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1').replace(/\/+$/, '') +
+    (root || workspace() === 'main' ? '' : '/w/' + workspace())
+  );
 }
 
 export function getApiToken(): string | null {
   if (typeof window === 'undefined') return null;
-  return localStorage.getItem(TOKEN_STORAGE_KEY);
+  return localStorage.getItem(tokenKey());
 }
 
 export function setApiToken(token: string | null): void {
   if (typeof window === 'undefined') return;
   if (token) {
-    localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    localStorage.setItem(tokenKey(), token);
   } else {
-    localStorage.removeItem(TOKEN_STORAGE_KEY);
+    localStorage.removeItem(tokenKey());
   }
 }
 
@@ -32,9 +51,9 @@ export class ApiClientError extends Error {
 
 export async function apiRequest<T>(
   path: string,
-  options: RequestInit & { auth?: boolean } = {},
+  options: RequestInit & { root?: boolean; auth?: boolean } = {},
 ): Promise<T> {
-  const { auth = true, headers: extraHeaders, ...rest } = options;
+  const { root = false, auth = true, headers: extraHeaders, ...rest } = options;
   const headers = new Headers(extraHeaders);
 
   if (!headers.has('Content-Type') && rest.body !== undefined) {
@@ -48,10 +67,13 @@ export async function apiRequest<T>(
     }
   }
 
-  const res = await fetch(`${getApiBaseUrl()}${path.startsWith('/') ? path : `/${path}`}`, {
-    ...rest,
-    headers,
-  });
+  const res = await fetch(
+    `${getApiBaseUrl(root || path === '/companies')}${path.startsWith('/') ? path : `/${path}`}`,
+    {
+      ...rest,
+      headers,
+    },
+  );
 
   const payload = await res.json().catch(() => null);
   if (!res.ok) {

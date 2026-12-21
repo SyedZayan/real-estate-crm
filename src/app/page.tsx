@@ -1,4 +1,6 @@
 'use client';
+import { useLive } from '@/lib/live';
+import { can } from '@/lib/permissions';
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { DashboardMetrics, LEAD_STAGES, LeadStage } from '@/lib/types/crm';
@@ -23,25 +25,58 @@ import {
   TrendingUp,
   ChevronRight,
   BookmarkCheck,
-  ShieldCheck,
 } from 'lucide-react';
 import Link from 'next/link';
 
-const STAGE_CONFIG: Record<
-  LeadStage,
-  { stroke: string; bg: string; text: string; label: string }
-> = {
-  New: { stroke: '#0284c7', bg: 'bg-sky-500', text: 'text-sky-600 dark:text-sky-400', label: 'New' },
-  Contacted: { stroke: '#005163', bg: 'bg-[#005163]', text: 'text-[#005163] dark:text-[#197a91]', label: 'Contacted' },
-  'Site Visit': { stroke: '#3b4876', bg: 'bg-[#3b4876]', text: 'text-[#3b4876] dark:text-[#a5b4fc]', label: 'Site Visit' },
-  Interested: { stroke: '#d97706', bg: 'bg-amber-500', text: 'text-amber-600 dark:text-amber-400', label: 'Interested' },
-  Negotiation: { stroke: '#ea580c', bg: 'bg-orange-500', text: 'text-orange-600 dark:text-orange-400', label: 'Negotiation' },
-  Booked: { stroke: '#059669', bg: 'bg-emerald-600', text: 'text-emerald-600 dark:text-emerald-400', label: 'Booked' },
-  Lost: { stroke: '#64748b', bg: 'bg-slate-500', text: 'text-slate-500 dark:text-slate-400', label: 'Lost' },
-};
+const STAGE_CONFIG: Record<LeadStage, { stroke: string; bg: string; text: string; label: string }> =
+  {
+    New: {
+      stroke: '#0284c7',
+      bg: 'bg-sky-500',
+      text: 'text-sky-600 dark:text-sky-400',
+      label: 'New',
+    },
+    Contacted: {
+      stroke: '#005163',
+      bg: 'bg-[#005163]',
+      text: 'text-[#005163] dark:text-[#197a91]',
+      label: 'Contacted',
+    },
+    'Site Visit': {
+      stroke: '#3b4876',
+      bg: 'bg-[#3b4876]',
+      text: 'text-[#3b4876] dark:text-[#a5b4fc]',
+      label: 'Site Visit',
+    },
+    Interested: {
+      stroke: '#d97706',
+      bg: 'bg-amber-500',
+      text: 'text-amber-600 dark:text-amber-400',
+      label: 'Interested',
+    },
+    Negotiation: {
+      stroke: '#ea580c',
+      bg: 'bg-orange-500',
+      text: 'text-orange-600 dark:text-orange-400',
+      label: 'Negotiation',
+    },
+    Booked: {
+      stroke: '#059669',
+      bg: 'bg-emerald-600',
+      text: 'text-emerald-600 dark:text-emerald-400',
+      label: 'Booked',
+    },
+    Lost: {
+      stroke: '#64748b',
+      bg: 'bg-slate-500',
+      text: 'text-slate-500 dark:text-slate-400',
+      label: 'Lost',
+    },
+  };
 
 export default function DashboardPage() {
-  const [failed,setFailed] = useState(false);
+  const live = useLive('overview');
+  const [failed, setFailed] = useState(false);
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
   const [isLeadModalOpen, setIsLeadModalOpen] = useState(false);
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
@@ -67,34 +102,49 @@ export default function DashboardPage() {
       window.removeEventListener('crm-user-changed', handleUserChange);
       window.removeEventListener('crm-data-reset', handleUserChange);
     };
-  }, [loadDashboard]);
+  }, [loadDashboard, live]);
 
   if (!metrics) {
     return (
       <DashboardShell>
         <div className="flex items-center justify-center h-64">
-          {failed ? <div role="alert" className="space-y-3 text-center text-sm">
-            <p>Dashboard unavailable. Check your connection and reporting access.</p>
-            <Button variant="outline" onClick={loadDashboard}>Retry</Button>
-          </div> : <p className="text-muted-foreground text-sm">Loading dashboard analytics...</p>}
+          {failed ? (
+            <div role="alert" className="space-y-3 text-center text-sm">
+              <p>Dashboard unavailable. Check your connection and reporting access.</p>
+              <Button variant="outline" onClick={loadDashboard}>
+                Retry
+              </Button>
+            </div>
+          ) : (
+            <p className="text-muted-foreground text-sm">Loading dashboard analytics...</p>
+          )}
         </div>
       </DashboardShell>
     );
   }
 
   const currentUser = crmService.getCurrentUser();
+  const starting =
+    metrics.totalLeads === 0 &&
+    metrics.availableUnits === 0 &&
+    metrics.bookedUnits === 0 &&
+    !metrics.reportingSetupRequired;
+  const director = currentUser?.role === 'admin';
   const conversionRate =
-    metrics.totalLeads > 0
-      ? ((metrics.bookedLeads / metrics.totalLeads) * 100).toFixed(1)
-      : '0';
+    metrics.totalLeads > 0 ? ((metrics.bookedLeads / metrics.totalLeads) * 100).toFixed(1) : '0';
   const selectedStageCount = metrics.leadsByStage[selectedPipelineStage] || 0;
   const selectedStagePercentage =
     metrics.totalLeads > 0 ? (selectedStageCount / metrics.totalLeads) * 100 : 0;
-  const peakStageCount = Math.max(...LEAD_STAGES.map((stage) => metrics.leadsByStage[stage] || 0), 1);
+  const peakStageCount = Math.max(
+    ...LEAD_STAGES.map((stage) => metrics.leadsByStage[stage] || 0),
+    1,
+  );
 
   const pieSlices = LEAD_STAGES.map((stage, index) => {
-    const preceding = LEAD_STAGES.slice(0, index)
-      .reduce((sum, key) => sum + (metrics.leadsByStage[key] || 0), 0);
+    const preceding = LEAD_STAGES.slice(0, index).reduce(
+      (sum, key) => sum + (metrics.leadsByStage[key] || 0),
+      0,
+    );
     const count = metrics.leadsByStage[stage] || 0;
     const percentage = metrics.totalLeads > 0 ? (count / metrics.totalLeads) * 100 : 0;
     const strokeDasharray = `${(percentage / 100) * 238.76} 238.76`;
@@ -110,13 +160,13 @@ export default function DashboardPage() {
   }).filter((s) => s.count > 0);
 
   return (
-    <DashboardShell
-      title="Sales & Portfolio Overview"
-      subtitle="Your deals, perfectly organized."
-    >
+    <DashboardShell title="Sales & Portfolio Overview" subtitle="Your deals, perfectly organized.">
       <div className="space-y-5 sm:space-y-7">
         {metrics.reportingSetupRequired && (
-          <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 text-sm">
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 text-sm"
+          >
             <div>
               <p className="font-semibold">Booking reports are awaiting setup</p>
               <p className="text-muted-foreground">
@@ -125,40 +175,113 @@ export default function DashboardPage() {
                   : 'Your administrator needs to finish booking report setup.'}
               </p>
             </div>
-            <Button variant="outline" size="sm" onClick={loadDashboard}>Refresh reports</Button>
+            <Button variant="outline" size="sm" onClick={loadDashboard}>
+              Refresh reports
+            </Button>
           </div>
         )}
         {/* Page Title & Main Actions Row */}
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0">
             <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
-              Welcome back{currentUser?.full_name ? ', ' + currentUser.full_name.split(' ')[0] : ''}
+              {starting ? 'Welcome' : 'Welcome back'}
+              {currentUser?.full_name ? ', ' + currentUser.full_name.split(' ')[0] : ''}
             </h2>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Here is what is happening across your property inventory and sales pipeline today.
+              {starting ? (
+                director ? (
+                  'Start with a property, a lead or your team. You can finish setup later.'
+                ) : (
+                  'Your assigned leads and properties will appear here. Ask your director if anything is missing.'
+                )
+              ) : !metrics.followUpsUnavailable && metrics.followUpsToday > 0 ? (
+                <Link className="font-semibold text-primary hover:underline" href="/follow-ups">
+                  Review {metrics.followUpsToday}{' '}
+                  {metrics.followUpsToday === 1 ? 'follow-up' : 'follow-ups'} due today →
+                </Link>
+              ) : (
+                'Review your leads, available units and bookings.'
+              )}
             </p>
           </div>
 
           {/* Action Buttons: Add Lead & Book Unit */}
           <div className="flex items-center gap-2.5 shrink-0 flex-wrap sm:flex-nowrap">
-            <Button
-              variant="outline"
-              onClick={() => setIsLeadModalOpen(true)}
-              className="h-10 rounded-full px-4 sm:px-5 text-sm font-medium flex-1 sm:flex-none items-center justify-center gap-2 shadow-2xs hover:bg-muted cursor-pointer transition-colors flex"
-            >
-              <Plus className="h-4 w-4" />
-              Add Lead
-            </Button>
-            <Button
-              onClick={() => setIsBookingModalOpen(true)}
-              className="h-10 rounded-full px-4 sm:px-5 text-sm font-semibold bg-primary hover:bg-primary/90 text-primary-foreground flex-1 sm:flex-none items-center justify-center gap-2 shadow-xs cursor-pointer transition-colors flex"
-            >
-              <BookmarkCheck className="h-4 w-4" />
-              Book Unit
-            </Button>
+            {can('create') && (
+              <Button
+                variant="outline"
+                onClick={() => setIsLeadModalOpen(true)}
+                className="h-10 rounded-full px-4 sm:px-5 text-sm font-medium flex-1 sm:flex-none items-center justify-center gap-2 shadow-2xs hover:bg-muted cursor-pointer transition-colors flex"
+              >
+                <Plus className="h-4 w-4" />
+                Add Lead
+              </Button>
+            )}
+            {can('book') && !starting && (
+              <Button
+                onClick={() => setIsBookingModalOpen(true)}
+                className="h-10 rounded-full px-4 sm:px-5 text-sm font-semibold bg-primary hover:bg-primary/90 text-primary-foreground flex-1 sm:flex-none items-center justify-center gap-2 shadow-xs cursor-pointer transition-colors flex"
+              >
+                <BookmarkCheck className="h-4 w-4" />
+                Book Unit
+              </Button>
+            )}
           </div>
         </div>
 
+        {starting && (
+          <section aria-label="Get started" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {(director
+              ? [
+                  [
+                    '/properties',
+                    'Add a property',
+                    'Create a property first, then add its units and prices.',
+                  ],
+                  [
+                    '/team',
+                    'Invite your team',
+                    'Create a personal invite and approve project access.',
+                  ],
+                  [
+                    '/company',
+                    'Set up your company',
+                    'Save your logo, contact details and team sign-in link.',
+                  ],
+                ]
+              : [
+                  [
+                    '/leads',
+                    'Find your leads',
+                    'Open a buyer to see their history and next steps.',
+                  ],
+                  [
+                    '/properties',
+                    'Browse your listings',
+                    'Check prices and availability for units assigned to you.',
+                  ],
+                  [
+                    '/profile',
+                    'Check your account',
+                    'Update your contact details and secure your sign-in.',
+                  ],
+                ]
+            ).map(([href, title, hint]) => (
+              <Link
+                key={href}
+                href={href}
+                prefetch={false}
+                className="rounded-2xl border bg-card p-5 hover:border-primary/50"
+              >
+                <h3 className="flex items-center justify-between gap-2 font-semibold text-primary">
+                  {title}
+                  <ArrowUpRight className="size-4 shrink-0" />
+                </h3>
+                <p className="mt-2 text-sm text-muted-foreground">{hint}</p>
+              </Link>
+            ))}
+          </section>
+        )}
         {/* 4 Signature Metric Cards */}
         <div className="grid gap-3.5 sm:gap-4 grid-cols-1 sm:grid-cols-2 xl:grid-cols-4">
           {/* Total Revenue */}
@@ -173,10 +296,18 @@ export default function DashboardPage() {
             </CardHeader>
             <CardContent>
               <div className="text-2xl font-bold tracking-tight text-foreground">
-                {metrics.bookingTotals.length ? metrics.bookingTotals.map(t => (
-                  <div className="break-words text-xl tabular-nums" key={t.currency}>{money(t.tokens,t.currency)}</div>
-                )) : '—'}
-                {metrics.bookingTotals.some(t=>t.estimated) && <p className="text-xs font-normal text-muted-foreground">Includes inferred currencies for older bookings.</p>}
+                {metrics.bookingTotals.length
+                  ? metrics.bookingTotals.map((t) => (
+                      <div className="break-words text-xl tabular-nums" key={t.currency}>
+                        {money(t.tokens, t.currency)}
+                      </div>
+                    ))
+                  : '—'}
+                {metrics.bookingTotals.some((t) => t.estimated) && (
+                  <p className="text-xs font-normal text-muted-foreground">
+                    Includes inferred currencies for older bookings.
+                  </p>
+                )}
               </div>
               <p className="text-xs text-muted-foreground mt-1 flex items-center gap-1 font-medium">
                 <span className="text-emerald-600 dark:text-emerald-400 font-semibold inline-flex items-center">
@@ -275,7 +406,10 @@ export default function DashboardPage() {
                     const count = metrics.leadsByStage[stage] || 0;
                     const totalPercentage =
                       metrics.totalLeads > 0 ? (count / metrics.totalLeads) * 100 : 0;
-                    const relativeWidth = Math.max((count / peakStageCount) * 100, count > 0 ? 12 : 4);
+                    const relativeWidth = Math.max(
+                      (count / peakStageCount) * 100,
+                      count > 0 ? 12 : 4,
+                    );
                     const isSelected = selectedPipelineStage === stage;
 
                     return (
@@ -303,7 +437,9 @@ export default function DashboardPage() {
                             <div className="min-w-0">
                               <p className="truncate text-sm font-semibold text-foreground flex items-center gap-2">
                                 {stage}
-                                <span className={`h-2 w-2 rounded-full ${STAGE_CONFIG[stage].bg}`} />
+                                <span
+                                  className={`h-2 w-2 rounded-full ${STAGE_CONFIG[stage].bg}`}
+                                />
                               </p>
                               <p className="text-[11px] text-muted-foreground font-medium">
                                 {totalPercentage.toFixed(0)}% of all leads
@@ -311,7 +447,9 @@ export default function DashboardPage() {
                             </div>
                           </div>
                           <div className="text-right shrink-0">
-                            <div className="text-lg font-bold leading-none text-foreground">{count}</div>
+                            <div className="text-lg font-bold leading-none text-foreground">
+                              {count}
+                            </div>
                             <div className="text-[10px] text-muted-foreground font-medium mt-0.5">
                               Leads
                             </div>
@@ -358,7 +496,9 @@ export default function DashboardPage() {
                   <div className="mt-8 space-y-3">
                     <div className="flex items-center justify-between text-xs text-muted-foreground">
                       <span>Total pipeline</span>
-                      <span className="font-semibold text-foreground">{metrics.totalLeads} leads</span>
+                      <span className="font-semibold text-foreground">
+                        {metrics.totalLeads} leads
+                      </span>
                     </div>
                     <div className="grid grid-cols-7 gap-1.5">
                       {LEAD_STAGES.map((stage) => {
@@ -375,7 +515,9 @@ export default function DashboardPage() {
                           >
                             <span
                               className={`w-full rounded-t-full transition-all ${
-                                selectedPipelineStage === stage ? 'bg-primary' : 'bg-muted-foreground/35'
+                                selectedPipelineStage === stage
+                                  ? 'bg-primary'
+                                  : 'bg-muted-foreground/35'
                               }`}
                               style={{ height }}
                             />
@@ -471,7 +613,9 @@ export default function DashboardPage() {
                                 className="h-2 w-2 rounded-full shrink-0"
                                 style={{ backgroundColor: s.config.stroke }}
                               />
-                              <span className="text-[11px] text-foreground truncate">{s.stage}</span>
+                              <span className="text-[11px] text-foreground truncate">
+                                {s.stage}
+                              </span>
                             </div>
                             <span className="text-[10px] text-muted-foreground ml-1 shrink-0 font-medium">
                               {s.count}
@@ -505,7 +649,9 @@ export default function DashboardPage() {
               </CardHeader>
               <CardContent className="flex-1 pt-1">
                 {metrics.recentUnavailable ? (
-                  <p className="p-5 text-center text-xs text-muted-foreground">Booking history unavailable.</p>
+                  <p className="p-5 text-center text-xs text-muted-foreground">
+                    Booking history unavailable.
+                  </p>
                 ) : metrics.recentBookings.length === 0 ? (
                   <p className="text-xs text-muted-foreground italic py-6 text-center">
                     No confirmed bookings yet.
@@ -533,10 +679,11 @@ export default function DashboardPage() {
 
                         <div className="text-right shrink-0">
                           <div className="text-xs font-bold text-foreground">
-                            {b.estimated ? '≈ ' : ''}{money(b.reserved_price ?? b.unit?.price ?? 0,b.currency)}
+                            {b.estimated ? '≈ ' : ''}
+                            {money(b.reserved_price ?? b.unit?.price ?? 0, b.currency)}
                           </div>
                           <span className="text-[10px] text-emerald-600 font-medium">
-                            Token {money(b.booking_amount,b.currency)}
+                            Token {money(b.booking_amount, b.currency)}
                           </span>
                         </div>
                       </div>
@@ -554,19 +701,28 @@ export default function DashboardPage() {
             <div>
               <CardTitle className="text-sm font-semibold text-foreground flex items-center gap-2">
                 <Calendar className="h-4 w-4 text-amber-600" />
-                <Link href="/follow-ups" className="hover:underline">Scheduled Client Follow-Ups →</Link>
+                <Link href="/follow-ups" className="hover:underline">
+                  Scheduled Client Follow-Ups →
+                </Link>
               </CardTitle>
               <CardDescription className="text-xs">
                 Appointments, follow-up calls, and site visits scheduled by sales employees.
               </CardDescription>
             </div>
-            <Badge variant="outline" className="text-xs border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
-              {metrics.followUpsUnavailable ? 'Unavailable' : metrics.upcomingFollowUps.length + ' Pending Actions'}
+            <Badge
+              variant="outline"
+              className="text-xs border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300"
+            >
+              {metrics.followUpsUnavailable
+                ? 'Unavailable'
+                : metrics.upcomingFollowUps.length + ' Pending Actions'}
             </Badge>
           </CardHeader>
           <CardContent className="p-0">
             {metrics.followUpsUnavailable ? (
-              <p className="p-5 text-center text-xs text-muted-foreground">Follow-ups unavailable.</p>
+              <p className="p-5 text-center text-xs text-muted-foreground">
+                Follow-ups unavailable.
+              </p>
             ) : metrics.upcomingFollowUps.length === 0 ? (
               <p className="p-6 text-xs text-muted-foreground italic text-center">
                 No upcoming follow-ups scheduled.
@@ -597,11 +753,18 @@ export default function DashboardPage() {
 
                     <div className="flex items-center gap-3 shrink-0">
                       <span className="text-[11px] font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 px-2 py-0.5 rounded border border-amber-200 dark:border-amber-800">
-                        Due: {item.follow_up_date ? new Date(item.follow_up_date).toLocaleString() : 'Today'}
+                        Due:{' '}
+                        {item.follow_up_date
+                          ? new Date(item.follow_up_date).toLocaleString()
+                          : 'Today'}
                       </span>
                       {item.lead && (
                         <Link href={`/leads/${item.lead.id}`}>
-                          <Button variant="ghost" size="sm" className="h-7 text-xs flex items-center gap-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 text-xs flex items-center gap-1"
+                          >
                             Details <ChevronRight className="h-3 w-3" />
                           </Button>
                         </Link>

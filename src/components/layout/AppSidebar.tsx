@@ -2,8 +2,11 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { usePathname, useRouter } from 'next/navigation';
 import {
+  FileCheck2,
+  ChartNoAxesCombined,
   CalendarClock,
   CalendarDays,
   Wallet,
@@ -13,18 +16,15 @@ import {
   CheckCircle2,
   Shield,
   UserCheck,
-  RotateCcw,
   ChevronsUpDown,
   User,
   X,
   LogOut,
-  FolderSync,
 } from 'lucide-react';
+import { canVisit } from '@/lib/permissions';
 import { crmService } from '@/lib/crm-service';
 
 import { Profile } from '@/lib/types/crm';
-import { Badge } from '@/components/ui/badge';
-import { Separator } from '@/components/ui/separator';
 import { BrandLogo } from './BrandLogo';
 import {
   DropdownMenu,
@@ -64,28 +64,50 @@ export function AppSidebar({ open = false, onClose }: AppSidebarProps) {
     router.replace('/login');
   };
 
-
-
-  const navItems = [
-    { href: '/', label: 'Overview', icon: LayoutDashboard },
-    { href: '/follow-ups', label: 'Follow-ups', icon: CalendarClock },
-    { href: '/visits', label: 'Site Visits', icon: CalendarDays },
-    { href: '/leads', label: 'Leads & Pipeline', icon: Users, badge: '7 Stages' },
-    { href: '/properties', label: 'Inventory & Units', icon: Building2 },
-    { href: '/bookings', label: 'Bookings Log', icon: CheckCircle2 },
-    { href: '/payments', label: 'Payments', icon: Wallet },
-    ...(currentUser?.role === 'admin' ? [{ href: '/team', label: 'Team Management', icon: UserCheck }] : []),
-    { href: '/profile', label: 'Profile & Settings', icon: User },
+  const sections = [
+    {
+      title: 'Daily work',
+      items: [
+        { href: '/', label: 'Overview', icon: LayoutDashboard },
+        { href: '/leads', label: 'Leads & Pipeline', icon: Users },
+        { href: '/follow-ups', label: 'Follow-ups', icon: CalendarClock },
+        { href: '/visits', label: 'Site Visits', icon: CalendarDays },
+      ],
+    },
+    {
+      title: 'Property sales',
+      items: [
+        { href: '/properties', label: 'Inventory & Units', icon: Building2 },
+        { href: '/bookings', label: 'Bookings', icon: CheckCircle2 },
+        { href: '/payments', label: 'Payments', icon: Wallet },
+        { href: '/documents', label: 'Documents', icon: FileCheck2 },
+        { href: '/reports', label: 'Reports', icon: ChartNoAxesCombined },
+      ],
+    },
+    {
+      title: 'Settings',
+      items: [
+        ...(currentUser?.role === 'admin'
+          ? [
+              { href: '/team', label: 'Team Management', icon: UserCheck },
+              { href: '/company', label: 'Company & billing', icon: Building2 },
+            ]
+          : []),
+        { href: '/profile', label: 'Profile & security', icon: User },
+      ],
+    },
   ];
 
   return (
     <aside
       className={`
         bg-background flex-col shrink-0 select-none border-r border-border/60
-        w-64 xl:w-72 h-screen sticky top-0
-        ${open
-          ? 'flex fixed inset-y-0 left-0 z-50 w-[85vw] max-w-72 shadow-2xl animate-in slide-in-from-left duration-200'
-          : 'hidden'} lg:flex
+        lg:w-64 xl:w-72 h-dvh lg:sticky top-0
+        ${
+          open
+            ? 'flex fixed inset-y-0 left-0 z-50 w-[85vw] max-w-72 shadow-2xl animate-in slide-in-from-left duration-200'
+            : 'hidden'
+        } lg:flex
       `}
     >
       {/* Workspace / Brand Header */}
@@ -102,68 +124,48 @@ export function AppSidebar({ open = false, onClose }: AppSidebarProps) {
         </button>
       </div>
 
-      {/* Navigation Sections */}
-      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-7">
-        {/* Main Nav */}
-        <div>
-          <div className="px-3 mb-3 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-            Platform
-          </div>
-          <nav className="space-y-2">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = pathname === item.href || (item.href !== '/' && pathname.startsWith(item.href));
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  prefetch={item.href === '/visits' || item.href === '/payments' ? false : null}
-                  onClick={onClose}
-                  className={`flex items-center justify-between px-3.5 py-2.5 text-sm font-medium rounded-xl transition-all ${
-                    isActive
-                      ? 'bg-primary text-primary-foreground font-semibold shadow-xs'
-                      : 'text-foreground/80 hover:text-foreground hover:bg-muted/70'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5">
-                    <Icon className={`h-4 w-4 ${isActive ? 'text-primary-foreground' : 'text-primary'}`} />
-                    <span>{item.label}</span>
-                  </div>
-                  {item.badge && (
-                    <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${
-                      isActive ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-muted-foreground'
-                    }`}>
-                      {item.badge}
-                    </span>
-                  )}
-                </Link>
-              );
-            })}
-          </nav>
-        </div>
+      <nav aria-label="Main menu" className="min-h-0 flex-1 overflow-y-auto px-3 py-4 space-y-5">
+        {sections.map(({ title, items }) => (
+          <section key={title} aria-label={title}>
+            <h2 className="mb-1.5 px-3 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              {title}
+            </h2>
+            {items
+              .filter((item) => canVisit(item.href))
+              .map(({ href, label, icon: Icon }) => {
+                const selected = pathname === href || pathname.startsWith(href + '/');
+                return (
+                  <Link
+                    key={href}
+                    href={href}
+                    aria-current={selected ? 'page' : undefined}
+                    prefetch={
+                      ['/visits', '/payments', '/documents', '/reports'].includes(href)
+                        ? false
+                        : null
+                    }
+                    onClick={onClose}
+                    className={
+                      'flex min-h-10 items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition-colors ' +
+                      (selected
+                        ? 'bg-primary text-primary-foreground shadow-xs'
+                        : 'text-foreground/80 hover:bg-muted hover:text-foreground')
+                    }
+                  >
+                    <Icon
+                      className={
+                        'size-4 shrink-0 ' + (selected ? 'text-primary-foreground' : 'text-primary')
+                      }
+                    />
+                    {label}
+                  </Link>
+                );
+              })}
+          </section>
+        ))}
+      </nav>
 
-
-
-        <Separator />
-
-        {/* Brand System Status Card */}
-        <div className="p-4 rounded-2xl border border-border/70 bg-card text-xs space-y-1.5">
-          <div className="flex items-center justify-between">
-            <span className="font-semibold text-foreground flex items-center gap-1.5 text-[11px]">
-              <FolderSync className="h-3.5 w-3.5 text-primary" />
-              Inventory Sync
-            </span>
-            <Badge variant="outline" className="rounded-full text-[9px] bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30">
-              Live & Secure
-            </Badge>
-          </div>
-          <p className="text-[11px] text-muted-foreground leading-relaxed">
-            Real-time multi-unit lock & lead management active.
-          </p>
-        </div>
-      </div>
-
-      {/* User Profile & Role Switcher Footer */}
+      {/* Account menu */}
       {currentUser && (
         <div className="p-4 border-t border-border/60 bg-background">
           <div className="flex items-center justify-between p-2 rounded-3xl border border-border/70 bg-card hover:border-foreground/20 transition-colors">
@@ -175,7 +177,10 @@ export function AppSidebar({ open = false, onClose }: AppSidebarProps) {
             >
               <div className="relative shrink-0">
                 {currentUser.avatar_url ? (
-                  <img
+                  <Image
+                    unoptimized
+                    width={32}
+                    height={32}
                     src={currentUser.avatar_url}
                     alt={currentUser.full_name}
                     className="h-8 w-8 rounded-full object-cover border border-border group-hover:ring-2 group-hover:ring-foreground/20 transition"

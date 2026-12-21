@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react';
 import { Lead, LeadPriority, LeadStage, LeadSource, LEAD_STAGES, Profile } from '@/lib/types/crm';
 import { crmService } from '@/lib/crm-service';
+import { leadSources } from '@/lib/lead-csv';
+import { useLive } from '@/lib/live';
 import {
   Dialog,
   DialogContent,
@@ -25,15 +27,8 @@ interface LeadModalProps {
   onSuccess?: (lead: Lead) => void;
 }
 
-const sources: LeadSource[] = [
-  'Website',
-  'Walk-in',
-  'Referral',
-  'Social Media',
-  'Real Estate Portal',
-  'Cold Call',
-];
 const types = ['Studio', '1BHK', '2BHK', '3BHK', '4BHK', 'Penthouse', 'Villa'];
+const autoAssign = 'Auto-assign to sales team';
 
 function Choice({
   label,
@@ -128,7 +123,18 @@ function LeadForm({ onClose, onSuccess, initial, markLost }: LeadModalProps) {
   const user = crmService.getCurrentUser();
   const admin = user.role === 'admin';
   const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [assigned, setAssigned] = useState(initial ? (initial.assigned_to ?? 'Unassigned') : user.id);
+  const [chosenOwner, setAssigned] = useState<string>();
+  const roster = useLive('roster');
+  const reps = profiles.filter((p) => p.role === 'sales_rep' && p.id !== user.id &&
+    'projects' in p && Array.isArray(p.projects) && p.projects.length > 0 &&
+    'verified' in p && p.verified === true);
+  const canRotate = admin && !initial && reps.length >= 2;
+  const defaultOwner = initial
+    ? (initial.assigned_to ?? 'Unassigned')
+    : canRotate ? autoAssign : (reps[0]?.id ?? user.id);
+  const assigned = chosenOwner === autoAssign && !canRotate ? defaultOwner : (chosenOwner ?? defaultOwner);
+  const unavailable = admin && assigned !== user.id && assigned !== 'Unassigned' &&
+    assigned !== autoAssign && !reps.some((p) => p.id === assigned);
   const [source, setSource] = useState<LeadSource>(initial?.source ?? 'Website');
   const [stage, setStage] = useState<LeadStage>(markLost ? 'Lost' : (initial?.stage ?? 'New'));
   const [property, setProperty] = useState(initial?.preferred_type ?? 'No preference');
@@ -138,16 +144,22 @@ function LeadForm({ onClose, onSuccess, initial, markLost }: LeadModalProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
-    if (admin)
-      crmService
-        .getAllProfiles()
-        .then(setProfiles)
-        .catch(() => setError('Team unavailable. You can still assign this lead to yourself.'));
-  }, [admin]);
+    if (!admin) return;
+    let active = true;
+    crmService.getAllProfiles()
+      .then((members) => {
+        if (active) setProfiles(members.some((p) => p.id === user.id && p.role === 'admin') ? members : []);
+      })
+      .catch(() => {
+        if (active) setProfiles([]);
+      });
+    return () => { active = false; };
+  }, [admin, user.id, roster]);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
+    if (unavailable) return setError('Choose an available owner from your team.');
     const form = new FormData(event.currentTarget);
     const read = (key: string) => String(form.get(key) ?? '').trim();
     if (!read('first') || !read('last') || !read('phone'))
@@ -185,7 +197,7 @@ function LeadForm({ onClose, onSuccess, initial, markLost }: LeadModalProps) {
           : {}),
         priority,
         lost_reason: stage === 'Lost' ? read('reason') : null,
-        assigned_to: assigned === 'Unassigned' ? null : assigned,
+        assigned_to: assigned === 'Unassigned' ? null : assigned === autoAssign ? 'Round robin' : assigned,
       };
       lead = initial ? await crmService.editLead(initial, fields) : await crmService.createLead(fields);
     } catch (err) {
@@ -270,7 +282,7 @@ function LeadForm({ onClose, onSuccess, initial, markLost }: LeadModalProps) {
               <Choice
                 label="Lead source"
                 value={source}
-                options={sources}
+                options={leadSources}
                 change={(v) => setSource(v as LeadSource)}
               />
               <Choice
@@ -283,13 +295,10 @@ function LeadForm({ onClose, onSuccess, initial, markLost }: LeadModalProps) {
                 label="Assigned to"
                 value={assigned}
                 options={[
-                  user,
-                  ...profiles.filter((p) => p.role === 'sales_rep' && p.id !== user.id),
-                  ...(initial?.assigned_to &&
-                  initial.assigned_to !== user.id &&
-                  !profiles.some((p) => p.id === initial.assigned_to)
-                    ? [{ ...user, id: initial.assigned_to, full_name: 'Current owner' }]
-                    : []),
+                  ...(canRotate ? [autoAssign] : []),
+                  { ...user, full_name: admin ? 'You · Director' : 'You · Sales rep' },
+                  ...reps.map((p) => ({ ...p, full_name: p.full_name + ' · Sales rep' })),
+                  ...(unavailable ? [{ ...user, id: assigned, full_name: 'Owner unavailable' }] : []),
                   'Unassigned',
                 ]}
                 disabled={!admin}

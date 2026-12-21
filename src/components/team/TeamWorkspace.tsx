@@ -1,4 +1,5 @@
 'use client';
+import { useLive } from '@/lib/live';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
@@ -10,6 +11,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
+import Link from 'next/link';
 import { toast } from 'sonner';
 import { DashboardShell } from '@/components/layout/DashboardShell';
 import { Button } from '@/components/ui/button';
@@ -17,8 +19,11 @@ import { Input } from '@/components/ui/input';
 import { type Directory, type Member, loadDirectory, stateOf } from './team';
 import { AccessDialog } from './AccessDialog';
 import { Assignments } from './Assignments';
+import dynamic from 'next/dynamic';
 import { Invite } from './Invite';
 
+const Branches=dynamic(()=>import('./Branches'));
+const Permissions=dynamic(()=>import('./Permissions'));
 export function Team({ direct }: { direct: boolean }) {
   return (
     <DashboardShell
@@ -29,8 +34,9 @@ export function Team({ direct }: { direct: boolean }) {
     </DashboardShell>
   );
 }
-type Modal = { kind: 'invite' } | { kind: 'access' | 'listings'; person: Member };
+type Modal = { kind: 'invite' } | { kind: 'access' | 'listings' | 'permissions'; person: Member };
 function Roster({ direct }: { direct: boolean }) {
+  const live = useLive('team');
   const [team, setTeam] = useState<Directory>();
   const [revision, refresh] = useState(0);
   const [error, fail] = useState('');
@@ -48,7 +54,7 @@ function Roster({ direct }: { direct: boolean }) {
         if (!controller.signal.aborted) fail(e.message);
       });
     return () => controller.abort();
-  }, [revision]);
+  }, [revision, live]);
   function reload() {
     setTeam(undefined);
     fail('');
@@ -61,7 +67,7 @@ function Roster({ direct }: { direct: boolean }) {
   function saved() {
     toast.success(
       modal?.kind === 'invite'
-        ? 'Invitation sent.'
+        ? 'Invitation link created. Share it privately with the representative.'
         : modal?.kind === 'access'
           ? 'Project access updated.'
           : 'Assignments updated.',
@@ -76,6 +82,7 @@ function Roster({ direct }: { direct: boolean }) {
     return values;
   }, [team]);
   const people = team?.people ?? [];
+  const reviewing = modal?.kind === 'access' ? people.find(p => p.id === modal.person.id) : undefined;
   const rows = people.filter(
     (m) =>
       (filter === 'All' || (filter === 'Pending' ? m.role === 'pending' : stateOf(m) === filter)) &&
@@ -97,6 +104,7 @@ function Roster({ direct }: { direct: boolean }) {
   ];
   return (
     <div className="space-y-5">
+      <Branches/>
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold tracking-tight sm:text-2xl">Sales team</h2>
@@ -122,6 +130,12 @@ function Roster({ direct }: { direct: boolean }) {
           </Button>
         </div>
       </header>
+      {team && !team.projects.length && (
+        <div className="rounded-xl border bg-card p-4 text-sm">
+          Invite your team now. To approve a representative and assign listings, first{' '}
+          <Link className="font-semibold text-primary underline" href="/properties">add a property</Link>.
+        </div>
+      )}
       {error ? (
         <div role="alert" className="rounded-xl border bg-card p-6 text-sm">
           {error}{' '}
@@ -241,6 +255,7 @@ function Roster({ direct }: { direct: boolean }) {
                         <span className="text-muted-foreground">Your account</span>
                       ) : (
                         <>
+                          {person.role==='sales_rep'&&<Button size="sm" variant="outline" onClick={()=>open({kind:'permissions',person})}>Permissions</Button>}
                           {person.role === 'sales_rep' && (
                             <Button
                               size="sm"
@@ -303,9 +318,10 @@ function Roster({ direct }: { direct: boolean }) {
             </footer>
           </section>
           {modal?.kind === 'invite' && <Invite close={close} saved={saved} direct={direct} />}
-          {modal?.kind === 'access' && (
-            <AccessDialog person={modal.person} team={team} close={close} saved={saved} />
+          {reviewing && (
+            <AccessDialog key={reviewing.id + reviewing.updated_at + reviewing.verified} person={reviewing} team={team} close={close} saved={saved} />
           )}
+          {modal?.kind==='permissions'&&<Permissions person={modal.person} close={close}/>}
           {modal?.kind === 'listings' && (
             <Assignments person={modal.person} team={team} close={close} saved={saved} />
           )}

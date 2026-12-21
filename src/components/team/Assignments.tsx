@@ -13,7 +13,7 @@ import { type Member, type Directory, updateTeam } from './team';
 
 export function Assignments({
   person,
-  team,
+  team: currentTeam,
   close,
   saved,
 }: {
@@ -22,6 +22,8 @@ export function Assignments({
   close: () => void;
   saved: () => void;
 }) {
+  // Preserve expected timestamps while other staff update assignments.
+  const [team] = useState(currentTeam);
   const [filter, setFilter] = useState(team.units.some(u => u.assigned_to === person.id) ? 'Assigned' : 'Unassigned');
   const [project, choose] = useState('');
   const [search, query] = useState('');

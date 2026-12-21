@@ -179,3 +179,13 @@
 .dark *::-webkit-scrollbar-thumb {
   background: oklch(0.985 0 0);
 }
+@layer base {
+  /* Intrinsic field and label widths must not expand nested dialog grids. */
+  [data-slot="dialog-content"] :where(form, fieldset, div, label, input, textarea, select, button) {
+    min-inline-size: 0;
+  }
+
+  [data-slot="dialog-content"] :where(input, select, textarea, button) {
+    max-inline-size: 100%;
+  }
+}
