@@ -42,3 +42,15 @@ next-env.d.ts
 
 .nestcrm_shared_*.json
 .release-v2/
+
+/nestcrm-release.tar.gz
+/nestcrm-release.tar.gz.sha256
+/tmp/
+/node
+/npm.cmd
+/nestcrm-server@*
+*.dump
+*.sql.gz
+*.pfx
+*.key
+*.log

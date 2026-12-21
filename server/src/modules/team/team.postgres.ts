@@ -9,15 +9,10 @@ export class PostgresTeamRepository implements TeamRepository {
   constructor(private readonly pool: Pool) {}
 
   async isDirector(userId: string): Promise<boolean> {
-    const { rows } = await this.pool.query<{ ok: boolean }>(
-      `SELECT EXISTS (
-         SELECT 1 FROM public.profiles p
-         JOIN public.map_project_access a ON a.user_id = p.id
-         WHERE p.id = $1 AND p.role = 'admin' AND a.can_edit = true
-       ) AS ok`,
-      [userId],
-    );
-    return Boolean(rows[0]?.ok);
+    return withTransaction(this.pool, async (db) => {
+      await db.query("select set_config('crm.user_id',$1,true)", [userId]);
+      return (await db.query('select public.team_director() as allowed')).rows[0].allowed;
+    });
   }
 
   async listMembers(): Promise<TeamMemberView[]> {

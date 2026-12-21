@@ -22,6 +22,7 @@ export async function requireAuth(request: FastifyRequest): Promise<void> {
   if (payload.role === 'pending' || payload.role === 'inactive') {
     throw new ForbiddenError('Account is not active.');
   }
+  if(request.server.checkSession)await request.server.checkSession(token,payload.sub,request);
   request.user = {
     id: payload.sub,
     email: payload.email,

@@ -1,9 +1,10 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import {branchId} from './branch.js';
+import { randomUUID,createHmac, timingSafeEqual } from 'node:crypto';
 import { env } from '../config/env.js';
 import type { UserRole } from './types.js';
 
 export interface TokenPayload {
-  sub: string;
+  jti?:string; sub: string;
   email: string;
   role: UserRole;
   full_name: string;
@@ -21,17 +22,17 @@ function base64UrlDecode(input: string): string {
 
 export function signToken(
   payload: Omit<TokenPayload, 'iat' | 'exp'>,
-  expiresInSeconds = 60 * 60 * 24 * 7,
+  expiresInSeconds = 60 * 60 * 12,
 ): string {
   const now = Math.floor(Date.now() / 1000);
   const fullPayload: TokenPayload = {
-    ...payload,
+    ...payload, jti:randomUUID(),
     iat: now,
     exp: now + expiresInSeconds,
   };
   const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const body = base64UrlEncode(JSON.stringify(fullPayload));
-  const signature = createHmac('sha256', env.JWT_SECRET)
+  const signature = createHmac('sha256', env.JWT_SECRET).update(branchId())
     .update(`${header}.${body}`)
     .digest('base64url');
   return `${header}.${body}.${signature}`;
@@ -42,7 +43,7 @@ export function verifyToken(token: string): TokenPayload | null {
   if (parts.length !== 3) return null;
   const [header, body, signature] = parts;
 
-  const expected = createHmac('sha256', env.JWT_SECRET)
+  const expected = createHmac('sha256', env.JWT_SECRET).update(branchId())
     .update(`${header}.${body}`)
     .digest('base64url');
 

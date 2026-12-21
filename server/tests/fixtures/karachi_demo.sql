@@ -11,9 +11,9 @@ declare
 begin
  perform pg_advisory_xact_lock(14025);
  if exists(select from public.projects where name like 'Karachi Demo · %') then raise exception 'Demo already loaded'; end if;
- select id into director from public.profiles where role='admin' and lower(email)='zayanbricktx@gmail.com';
+ select id into director from public.profiles where role='admin' and lower(email)='__director_email__';
  if director is null then raise exception 'Expected director missing'; end if;
- select id into agent from public.profiles where role='sales_rep' and id='c807977c-fc9a-4841-bcbe-424f550c58a0';
+ select id into agent from public.profiles where role='sales_rep' and id='__representative_id__';
  for i in 1..10 loop
   district:=districts[i];
   insert into public.projects(name,location,city,status,featured_image,description)

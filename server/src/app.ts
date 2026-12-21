@@ -1,7 +1,14 @@
-import {registerActivation} from './modules/activation.js';
-import {registerWorkspace} from './modules/workspace.js';
-import {registerFiles} from './modules/files.js';
-import {registerAssistant} from './modules/assistant.js';
+import { trackChanges } from './modules/changes.js';
+import { protectBrowser } from './production.js';
+import { platform } from './modules/platform.js';
+import { security, type Delivery } from './modules/security.js';
+import { directory } from './modules/branches.js';
+import { registerPortal } from './modules/portal.js';
+import { registerDocuments } from './modules/documents.js';
+import { registerActivation } from './modules/activation.js';
+import { registerWorkspace } from './modules/workspace.js';
+import { registerFiles } from './modules/files.js';
+import { registerAssistant } from './modules/assistant.js';
 import cors from '@fastify/cors';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
@@ -64,56 +71,78 @@ import { PostgresPaymentsRepository } from './modules/payments/payments.postgres
 import { PaymentsService } from './modules/payments/payments.service.js';
 import { createPaymentsRoutes } from './modules/payments/payments.routes.js';
 
-export async function buildApp(testPool?:import("pg").Pool) {
+export async function buildApp(
+  testPool?: import('pg').Pool,
+  factory?: (database: string) => import('pg').Pool,
+  delivery?: Delivery,
+) {
   const app = Fastify({
-    logger: env.NODE_ENV !== 'test',
-    logController: new LogController({disableRequestLogging:true}),
-    routerOptions: {maxParamLength: 512},
+    trustProxy: env.NODE_ENV === 'production' ? '127.0.0.1' : false,
+    requestTimeout: 90000,
+    logger:
+      env.NODE_ENV === 'test'
+        ? false
+        : {
+            redact: [
+              'req.headers.authorization',
+              'req.headers.cookie',
+              'res.headers["set-cookie"]',
+              'req.url',
+            ],
+          },
+    logController: new LogController({ disableRequestLogging: true }),
+    routerOptions: { maxParamLength: 512 },
   });
 
+  trackChanges(app);
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   app.setErrorHandler(errorHandler);
 
-  await app.register(cors, {
-    origin: env.CORS_ORIGIN.split(',').map((item) => item.trim()),
-    credentials: true,
-  });
+  if (env.NODE_ENV === 'production') protectBrowser(app, env.CORS_ORIGIN);
+  else {
+    await app.register(cors, {
+      origin: env.CORS_ORIGIN.split(',').map((item) => item.trim()),
+      credentials: true,
+    });
 
-  await app.register(swagger, {
-    openapi: {
-      info: {
-        title: 'NestCRM API',
-        description: 'Standalone Node.js API for NestCRM',
-        version: '0.1.0',
-      },
-      components: {
-        securitySchemes: {
-          bearerAuth: {
-            type: 'http',
-            scheme: 'bearer',
-            bearerFormat: 'JWT',
+    await app.register(swagger, {
+      openapi: {
+        info: {
+          title: 'NestCRM API',
+          description: 'Standalone Node.js API for NestCRM',
+          version: '0.1.0',
+        },
+        components: {
+          securitySchemes: {
+            bearerAuth: {
+              type: 'http',
+              scheme: 'bearer',
+              bearerFormat: 'JWT',
+            },
           },
         },
       },
-    },
-    transform: jsonSchemaTransform,
-  });
+      transform: jsonSchemaTransform,
+    });
 
-  await app.register(swaggerUi, {
-    routePrefix: '/docs',
-  });
-
+    await app.register(swaggerUi, {
+      routePrefix: '/docs',
+    });
+  }
   const isPostgres = !!testPool || env.DATA_MODE === 'postgres';
-  const pool = isPostgres ? testPool ?? createPgPool() : null;
+  const pool = isPostgres ? (testPool ?? createPgPool()) : null;
   const db = isPostgres ? null : new MemoryDatabase();
 
+  const branches = pool ? directory(pool, factory) : null;
   if (pool) {
     app.addHook('onClose', async () => {
+      await branches!.close();
       await pool.end();
     });
   }
 
+  const saas = pool && branches ? platform(pool, branches.open) : null;
   const authService = new AuthService(
     pool ? new PostgresAuthRepository(pool) : new InMemoryAuthRepository(db!),
   );
@@ -150,16 +179,32 @@ export async function buildApp(testPool?:import("pg").Pool) {
 
   await app.register(
     async (v1) => {
-      if(!pool) await v1.register(healthRoutes);
-      await v1.register(createAuthRoutes(authService));
-      if(pool){
-        v1.get('/health',async(_,reply)=>{
-          try{await pool.query("select id from public.node_auth_credentials c join public.profiles p on p.id=c.user_id limit 0");return {status:'ok',mode:'postgres'}}
-          catch{return reply.code(503).send({status:'unavailable'})}
+      v1.get('/live', async () => ({ status: 'ok' }));
+      if (!pool) await v1.register(healthRoutes);
+      if (pool && saas) {
+        saas.tenant(v1, pool);
+        saas.admin(v1);
+      }
+      const guard = pool ? security(pool, pool, v1, delivery) : undefined;
+      await v1.register(createAuthRoutes(authService, guard));
+      if (pool) {
+        v1.get('/health', async (_, reply) => {
+          try {
+            await pool.query(
+              'select id from public.node_auth_credentials c join public.profiles p on p.id=c.user_id cross join public.platform_access limit 0',
+            );
+            return { status: 'ok', mode: 'postgres' };
+          } catch {
+            return reply.code(503).send({ status: 'unavailable' });
+          }
         });
-        registerWorkspace(v1,pool);registerActivation(v1,pool);
-        registerFiles(v1,pool);
-        registerAssistant(v1,pool);
+        branches!.register(v1, pool, true, guard!);
+        registerWorkspace(v1, pool, guard!.revoke);
+        registerActivation(v1, pool);
+        registerFiles(v1, pool);
+        registerDocuments(v1, pool);
+        registerPortal(v1, pool);
+        registerAssistant(v1, pool);
         return;
       }
       await v1.register(createTeamRoutes(teamService));
@@ -177,5 +222,25 @@ export async function buildApp(testPool?:import("pg").Pool) {
     { prefix: '/api/v1' },
   );
 
+  if (branches)
+    await app.register(
+      async (api) => {
+        branches.route(api);
+        const branch = branches.routed;
+        saas!.tenant(api, branch);
+        const guard = security(pool!, branch, api, delivery);
+        await api.register(
+          createAuthRoutes(new AuthService(new PostgresAuthRepository(branch)), guard),
+        );
+        branches.register(api, branch, false, guard);
+        registerWorkspace(api, branch, guard.revoke);
+        registerActivation(api, branch);
+        registerFiles(api, branch);
+        registerDocuments(api, branch);
+        registerPortal(api, branch);
+        registerAssistant(api, branch);
+      },
+      { prefix: '/api/v1/w/:branch' },
+    );
   return app;
 }

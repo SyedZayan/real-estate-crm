@@ -1,3 +1,5 @@
+import { versions } from '../changes.js';
+import type { Security } from '../security.js';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -9,13 +11,14 @@ const profileSchema = z.object({
   email: z.string().email(),
   full_name: z.string(),
   role: z.enum(['admin', 'sales_rep', 'pending', 'inactive']),
+  disabled_actions: z.array(z.string()).optional(),
   avatar_url: z.string().nullable(),
   phone: z.string().nullable(),
   created_at: z.string(),
   updated_at: z.string(),
 });
 
-export function createAuthRoutes(authService: AuthService) {
+export function createAuthRoutes(authService: AuthService, guard?: Security) {
   return async function authRoutes(app: FastifyInstance) {
     const server = app.withTypeProvider<ZodTypeProvider>();
 
@@ -27,17 +30,26 @@ export function createAuthRoutes(authService: AuthService) {
           summary: 'Sign in with email and password',
           body: z.object({
             email: z.string().trim().email(),
-            password: z.string().min(6),
+            password: z.string().min(6).max(128),
+            factor: z.string().max(64).optional(),
           }),
           response: {
             200: z.object({
               token: z.string(),
+              changes: z.record(z.string()),
               user: profileSchema,
             }),
           },
         },
       },
-      async (req) => authService.login(req.body.email, req.body.password),
+      async (req, reply) => {
+        reply.header('Cache-Control', 'no-store');
+        await guard?.throttle(req, req.body.email);
+        const changes = versions(req);
+        const result = await authService.login(req.body.email, req.body.password);
+        await guard?.start(result.user.id, result.token,req.body.factor,req,result.user);
+        return { ...result, changes };
+      },
     );
 
     server.post(
@@ -49,6 +61,7 @@ export function createAuthRoutes(authService: AuthService) {
           body: z.object({
             email: z.string().trim().email(),
             password: z.string().min(8).max(128),
+            code: z.string().length(8).optional(),
             full_name: z.string().trim().min(2).max(100),
             phone: z.string().trim().max(30).nullable().optional(),
           }),
@@ -61,6 +74,7 @@ export function createAuthRoutes(authService: AuthService) {
         },
       },
       async (req, reply) => {
+        await guard?.verify(req.body.email, 'staff', req.body.code);
         const result = await authService.signup(req.body);
         return reply.status(201).send(result);
       },
@@ -75,11 +89,14 @@ export function createAuthRoutes(authService: AuthService) {
           summary: 'Get the authenticated user profile',
           security: [{ bearerAuth: [] }],
           response: {
-            200: z.object({ user: profileSchema }),
+            200: z.object({ user: profileSchema, changes: z.record(z.string()) }),
           },
         },
       },
-      async (req) => ({ user: await authService.getMe(req.user!.id) }),
+      async (req, reply) => {
+        reply.header('Cache-Control', 'no-store');
+        return { changes: versions(req), user: await authService.getMe(req.user!.id) };
+      },
     );
 
     server.patch(
@@ -130,6 +147,7 @@ export function createAuthRoutes(authService: AuthService) {
           req.body.current_password,
           req.body.new_password,
         );
+        await guard?.revoke(req.user!.id);
         return { updated: true as const };
       },
     );
@@ -147,7 +165,10 @@ export function createAuthRoutes(authService: AuthService) {
           },
         },
       },
-      async () => ({ signedOut: true as const }),
+      async (req) => {
+        await guard?.logout(req);
+        return { signedOut: true as const };
+      },
     );
   };
 }

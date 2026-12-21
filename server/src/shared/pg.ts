@@ -1,17 +1,28 @@
 import { Pool, type PoolClient } from 'pg';
 import { env } from '../config/env.js';
 
-export function createPgPool(): Pool {
+export function createPgPool(database?: string): Pool {
   if (!env.DATABASE_URL) {
     throw new Error('DATABASE_URL is not configured.');
   }
-  return new Pool({
-    connectionString: env.DATABASE_URL,
+  const url = new URL(env.DATABASE_URL);
+  if (database) {
+    url.pathname = '/' + database;
+    url.searchParams.delete('database');
+    url.searchParams.delete('dbname');
+  }
+  const pool = new Pool({
+    connectionString: url.href,
     ssl: env.DATABASE_SSL ? { rejectUnauthorized: true } : undefined,
-    max: 15,
+    max: database ? 3 : 12,
+    statement_timeout: 60_000,
+    idle_in_transaction_session_timeout: 30_000,
+    application_name: 'nestcrm',
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 5_000,
   });
+  pool.on('error', (err) => console.error('Idle database connection lost', err.name));
+  return pool;
 }
 
 export async function withTransaction<T>(

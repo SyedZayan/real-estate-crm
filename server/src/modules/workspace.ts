@@ -6,17 +6,18 @@ import { withTransaction } from '../shared/pg.js';
 import { ForbiddenError, BadRequestError } from '../shared/errors.js';
 
 const resources = new Set(
-  'projects buildings units profiles map_project_access unit_locations mapped_units map_permissions bookings leads lead_notes lead_activity project_media client_shares follow_up_queue inbox notice_reads installments payment_accounts visit_calendar'.split(
+  'document_targets document_index finance_ledger cancelled_accounts finance_forecast lead_sources lead_signals payment_alerts projects buildings units profiles map_project_access unit_locations mapped_units map_permissions bookings leads lead_notes lead_activity project_media client_shares follow_up_queue inbox notice_reads installments payment_accounts visit_calendar'.split(
     ' ',
   ),
 );
 const sets = new Set(
-  'team_members listing_reps visit_counts match_properties search_mapped_units booking_totals'.split(
+  'sales_board team_members listing_reps visit_counts match_properties search_mapped_units'.split(
     ' ',
   ),
 );
 const scalar = new Set(
-  'open_share book_property_unit change_follow_up create_inventory_project dashboard_summary edit_listing edit_listing_media log_lead_contact make_share plan_payments record_payment save_visit team_access team_assign team_director'.split(
+  // booking_totals returns one JSON array, already grouped by currency.
+  'booking_totals rep_permissions analytics custom_plan refund_payment change_commission set_goal log_message open_share book_property_unit change_follow_up create_inventory_project dashboard_summary edit_listing edit_listing_media log_lead_contact make_share plan_payments record_payment save_visit team_access team_assign team_director'.split(
     ' ',
   ),
 );
@@ -61,7 +62,7 @@ const extras: Record<string, Record<string, string>> = {
   units: {
     building,
     unit_locations:
-      "(select jsonb_build_object('currency',l.currency) from public.unit_locations l where l.unit_id=t.id)",
+      "(select jsonb_build_object('currency',l.currency,'purpose',l.purpose) from public.unit_locations l where l.unit_id=t.id)",
   },
   projects: {
     building_count: '(select count(*) from public.buildings b where b.project_id=t.id)',
@@ -104,27 +105,84 @@ function projection(table: string, columns: string) {
     })
     .join(',');
 }
+const restrictions: Record<string, string> = {
+  'leads.insert': 'create',
+  'leads.update': 'edit',
+  'lead_notes.insert': 'tasks',
+  change_follow_up: 'tasks',
+  log_message: 'tasks',
+  log_lead_contact: 'tasks',
+  save_visit: 'visits',
+  book_property_unit: 'book',
+  make_share: 'share',
+  client_shares: 'share',
+  document_index: 'documents',
+  document_targets: 'documents',
+  analytics: 'reports',
+  payment_accounts: 'ledger',
+  cancelled_accounts: 'ledger',
+  finance_ledger: 'ledger',
+  finance_forecast: 'ledger',
+  sales_board: 'ledger',
+  installments: 'ledger',
+  payment_alerts: 'ledger',
+};
+export function checkAccess(blocked: string[], action: string) {
+  if (blocked.includes(action)) throw new ForbiddenError('Your role does not allow this action.');
+}
 export async function scoped<T>(
   pool: Pool,
   user: string | undefined,
-  run: (db: PoolClient) => Promise<T>,
+  run: (db: PoolClient, blocked: string[]) => Promise<T>,
 ) {
   return withTransaction(pool, async (db) => {
+    let blocked: string[] = [];
     if (user) {
       const active = await db.query(
-        "select id from public.profiles where id=$1 and role in ('admin','sales_rep')",
+        "select id,disabled_actions from public.profiles where id=$1 and role in ('admin','sales_rep')",
         [user],
       );
       if (!active.rows.length) throw new ForbiddenError('Account inactive');
+      blocked = active.rows[0].disabled_actions;
       await db.query("select set_config('crm.user_id',$1,true)", [user]);
       await db.query('set local role authenticated');
     } else await db.query('set local role anon');
     await db.query("set local statement_timeout='8s'");
-    return run(db);
+    return run(db, blocked);
   });
 }
 export async function execute(db: PoolClient, resource: string, raw: unknown) {
   const a = payload.parse(raw);
+  if (resource === 'bulk_leads') {
+    const { rows, owner, stage, reason } = z
+      .object({
+        rows: z
+          .array(z.object({ id: z.string().uuid(), updated_at: z.string().max(64) }))
+          .min(1)
+          .max(100),
+        owner: z.string().uuid().optional(),
+        stage: z
+          .enum(['New', 'Contacted', 'Interested', 'Site Visit', 'Negotiation', 'Lost'])
+          .optional(),
+        reason: z.string().trim().max(300).optional(),
+      })
+      .parse(a.values);
+    if (Boolean(owner) === Boolean(stage) || (stage === 'Lost' && !reason))
+      throw new BadRequestError('Choose an action and include a reason for losses.');
+    if (!(await db.query('select public.team_director() as allowed')).rows[0].allowed)
+      throw new ForbiddenError('Director required');
+    const result = await db.query(
+      `update public.leads l set
+      ${owner ? 'assigned_to=$2::uuid' : 'stage=$2, lost_reason=$3'}
+      from jsonb_to_recordset($1::jsonb) as expected(id uuid,updated_at timestamptz)
+      where expected.id=l.id and l.updated_at=expected.updated_at and l.archived_at is null
+      and l.stage <> 'Booked'`,
+      owner ? [JSON.stringify(rows), owner] : [JSON.stringify(rows), stage, reason ?? null],
+    );
+    if (result.rowCount !== rows.length)
+      throw new BadRequestError('Selection changed. Refresh the list and retry.');
+    return { data: result.rowCount, count: null, error: null };
+  }
   const params: unknown[] = [];
   const bind = (x: unknown) => '$' + params.push(x);
   let source = 'public.' + id(resource);
@@ -134,7 +192,13 @@ export async function execute(db: PoolClient, resource: string, raw: unknown) {
     source +=
       '(' +
       Object.entries(values)
-        .map(([k, v]) => id(k) + '=>' + bind(v))
+        .map(([k, v]) => {
+          // pg serializes JS arrays as SQL arrays. Only these arguments are JSON lists.
+          const jsonList =
+            (resource === 'team_assign' && k === 'changes') ||
+            (resource === 'custom_plan' && k === 'schedule');
+          return id(k) + '=>' + bind(jsonList && Array.isArray(v) ? JSON.stringify(v) : v);
+        })
         .join(',') +
       ')';
     if (scalar.has(resource)) {
@@ -208,7 +272,20 @@ export async function execute(db: PoolClient, resource: string, raw: unknown) {
         ' (' +
         keys.map(id).join(',') +
         ') values ' +
-        objects.map((row) => '(' + keys.map((k) => bind(row[k])).join(',') + ')').join(',');
+        objects
+          .map(
+            (row) =>
+              '(' +
+              keys
+                .map((k) =>
+                  resource === 'leads' && k === 'assigned_to' && row[k] === 'Round robin'
+                    ? 'public.rotate_lead()'
+                    : bind(row[k]),
+                )
+                .join(',') +
+              ')',
+          )
+          .join(',');
       if (a.action === 'upsert')
         sql +=
           resource === 'notice_reads'
@@ -254,7 +331,11 @@ export async function execute(db: PoolClient, resource: string, raw: unknown) {
     throw new BadRequestError('Record unavailable or changed');
   return { data: a.one ? (rows[0]?.value ?? null) : rows.map((r) => r.value), count, error: null };
 }
-export function registerWorkspace(app: FastifyInstance, pool: Pool) {
+export function registerWorkspace(
+  app: FastifyInstance,
+  pool: Pool,
+  revoke: (id: string) => Promise<unknown>,
+) {
   app.post<{ Params: { resource: string } }>(
     '/crm/:resource',
     {
@@ -264,17 +345,37 @@ export function registerWorkspace(app: FastifyInstance, pool: Pool) {
     },
     async (req, reply) => {
       try {
-        return await scoped(pool, req.user?.id, (db) => execute(db, req.params.resource, req.body));
+        const access =
+          req.params.resource === 'team_access'
+            ? z
+                .object({
+                  values: z.object({ member: z.string().uuid(), deactivate: z.boolean() }),
+                })
+                .parse(req.body).values
+            : null;
+        const result = await scoped(pool, req.user?.id, (db, blocked) => {
+          const name = req.params.resource;
+          const operation =
+            restrictions[name] ??
+            restrictions[name + '.' + (req.body as { action?: string } | null)?.action];
+          if (operation) checkAccess(blocked, operation);
+          return execute(db, name, req.body);
+        });
+        if (access?.deactivate) await revoke(access.member);
+        return result;
       } catch (err) {
         if (err instanceof z.ZodError) throw new BadRequestError('Invalid operation');
         const e = err as { code?: string; message: string };
         if (e.code && /^[0-9A-Z]{5}$/.test(e.code))
-          return reply
-            .code(e.code === '42501' ? 403 : e.code === '23505' ? 409 : 400)
-            .send({
-              code: e.code,
-              error: e.code === 'P0001' ? e.message : 'Database operation failed (' + e.code + ')',
-            });
+          return reply.code(e.code === '42501' ? 403 : e.code === '23505' ? 409 : 400).send({
+            code: e.code,
+            error:
+              e.code === '23505' && req.params.resource === 'leads'
+                ? 'Duplicate phone or email. Check existing and archived leads.'
+                : e.code === 'P0001'
+                  ? e.message
+                  : 'Database operation failed (' + e.code + ')',
+          });
         throw err;
       }
     },

@@ -1,0 +1,31 @@
+[Unit]
+Description=NestCRM web
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nestweb
+Group=nestweb
+WorkingDirectory=/opt/nestcrm/current
+Environment=NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 INTERNAL_API_URL=http://127.0.0.1:4000/api/v1
+ExecStart=/usr/bin/node /opt/nestcrm/current/node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=40
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+ReadWritePaths=/opt/nestcrm/current/.next/cache
+
+[Install]
+WantedBy=multi-user.target

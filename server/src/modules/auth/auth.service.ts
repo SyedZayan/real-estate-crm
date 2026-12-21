@@ -1,15 +1,20 @@
-import { ConflictError, ForbiddenError, NotFoundError, UnauthorizedError } from '../../shared/errors.js';
+import {
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  UnauthorizedError,
+} from '../../shared/errors.js';
 import { signToken } from '../../shared/token.js';
 import type { Profile } from '../../shared/types.js';
 import type { AuthRepository, UpdateProfileInput } from './auth.repository.js';
-import { hashPassword, verifyPassword } from './auth.memory.js';
+import { hashPassword, verifyPassword, verifyAsync } from './auth.memory.js';
 
 export class AuthService {
   constructor(private readonly repo: AuthRepository) {}
 
   async login(email: string, password: string): Promise<{ token: string; user: Profile }> {
     const record = await this.repo.findByEmail(email);
-    if (!record || !verifyPassword(password, record.passwordHash)) {
+    if (!(await verifyAsync(password, record?.passwordHash)) || !record) {
       throw new UnauthorizedError('Invalid email or password.');
     }
     if (record.profile.role === 'pending') {
@@ -70,7 +75,11 @@ export class AuthService {
     return updated;
   }
 
-  async changePassword(userId: string, currentPassword: string, newPassword: string): Promise<void> {
+  async changePassword(
+    userId: string,
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<void> {
     const record = await this.repo.findById(userId);
     if (!record) {
       throw new NotFoundError('User profile not found.');

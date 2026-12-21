@@ -17,11 +17,8 @@ export function registerActivation(app: FastifyInstance, pool: Pool) {
       .parse(req.body);
     const token = randomBytes(32).toString('base64url');
     await withTransaction(pool, async (db) => {
-      const can = await db.query(
-        "select p.id from profiles p join map_project_access a on a.user_id=p.id where p.id=$1 and p.role='admin' and a.can_edit",
-        [req.user!.id],
-      );
-      if (!can.rows.length) throw new ForbiddenError('Director required');
+      await db.query("select set_config('crm.user_id',$1,true)", [req.user!.id]);
+      if (!(await db.query('select public.team_director() as allowed')).rows[0].allowed) throw new ForbiddenError('Director required');
       await db.query(
         'insert into auth.users(id,email,raw_user_meta_data,invited_at) values($1,$2,$3,now()) on conflict do nothing',
         [randomUUID(), email, { full_name: name }],

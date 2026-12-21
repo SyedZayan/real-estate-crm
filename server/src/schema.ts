@@ -4,7 +4,7 @@ import type { Pool } from 'pg';
 import { createPgPool } from './shared/pg.js';
 
 // Install only into a fresh, dedicated PostgreSQL database. Existing CRM objects abort the install.
-export async function install(pool: Pool) {
+export async function install(pool: Pool, directory = true) {
   const conn = await pool.connect();
   try {
     await conn.query('BEGIN');
@@ -16,7 +16,7 @@ export async function install(pool: Pool) {
  end $$;
  do $$ begin
  if exists(select from pg_roles where rolname in ('anon','authenticated') and (rolsuper or rolbypassrls or rolcanlogin)) then raise exception 'Use dedicated non-login database roles'; end if;
- execute format('grant authenticated,anon to %I',current_user);
+ if not pg_has_role(current_user,'authenticated','MEMBER') or not pg_has_role(current_user,'anon','MEMBER') then execute format('grant authenticated,anon to %I',current_user);end if;
  end $$;
  create schema auth;
  create table auth.users(id uuid primary key,email text not null,raw_user_meta_data jsonb default '{}',email_confirmed_at timestamptz,invited_at timestamptz);
@@ -31,7 +31,7 @@ export async function install(pool: Pool) {
  grant select,insert,delete on storage.objects to authenticated;
  `);
     const { readdir } = await import('node:fs/promises');
-    const dir = new URL('../../supabase/migrations/', import.meta.url);
+    const dir = new URL('../migrations/', import.meta.url);
     for (const name of (await readdir(dir)).sort()) {
       if (!/^0(01|0[4-9]|1[0-5])_.*\.sql$/.test(name)) continue;
       const sql = (await readFile(new URL(name, dir), 'utf8'))
@@ -47,6 +47,21 @@ export async function install(pool: Pool) {
  grant select on public.profiles,public.projects,public.buildings,public.units to authenticated;
  create table public.account_links(user_id uuid primary key references auth.users on delete cascade,digest text unique not null,expires timestamptz not null);
  `);
+    await conn.query(
+      await readFile(new URL('../sql/002_lead_operations.sql', import.meta.url), 'utf8'),
+    );
+    await conn.query(await readFile(new URL('../sql/003_finance.sql', import.meta.url), 'utf8'));
+    await conn.query(
+      await readFile(new URL('../sql/004_documents_reports.sql', import.meta.url), 'utf8'),
+    );
+    await conn.query(
+      await readFile(new URL('../sql/005_permissions_portal.sql', import.meta.url), 'utf8'),
+    );
+    if (directory)
+      await conn.query(await readFile(new URL('../sql/006_branches.sql', import.meta.url), 'utf8'));
+    if(directory)await conn.query(await readFile(new URL('../sql/007_security.sql',import.meta.url),'utf8'));
+    if(directory)await conn.query(await readFile(new URL('../sql/008_platform.sql',import.meta.url),'utf8'));
+    await conn.query(await readFile(new URL('../sql/009_first_property.sql',import.meta.url),'utf8'));
     await conn.query('COMMIT');
   } catch (error) {
     await conn.query('ROLLBACK');

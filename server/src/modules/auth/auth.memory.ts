@@ -1,3 +1,5 @@
+import { promisify } from 'node:util';
+import { scrypt } from 'node:crypto';
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import type {
   AuthRepository,
@@ -8,6 +10,15 @@ import type {
 import { DIRECTOR_ID, MemoryDatabase, REP_ID } from '../../shared/memory-db.js';
 import type { Profile } from '../../shared/types.js';
 
+const derive = promisify(scrypt);
+export async function verifyAsync(password: string, stored?: string) {
+  const [salt, expected] = (stored ?? '00000000000000000000000000000000:' + '00'.repeat(64)).split(
+    ':',
+  );
+  const derived = (await derive(password, salt, 64)) as Buffer;
+  const bytes = Buffer.from(expected, 'hex');
+  return !!stored && bytes.length === derived.length && timingSafeEqual(bytes, derived);
+}
 export function hashPassword(password: string): string {
   const salt = randomBytes(16).toString('hex');
   const hash = scryptSync(password, salt, 64).toString('hex');

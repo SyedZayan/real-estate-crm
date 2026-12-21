@@ -6,7 +6,7 @@ import path from 'node:path';
 import { requireAuth } from '../middleware/auth.js';
 import { BadRequestError } from '../shared/errors.js';
 import {
-  saveLocalMediaFile,
+  uploadsRoot, saveLocalMediaFile,
   readLocalMediaFile,
   signMediaToken,
   verifyMediaToken,
@@ -71,7 +71,7 @@ export function registerFiles(app: FastifyInstance, pool: Pool) {
       ),
     );
     for (const row of rows)
-      await unlink(path.resolve('uploads', key.parse(row.name))).catch(() => {});
+      await unlink(path.resolve(uploadsRoot(), key.parse(row.name))).catch(() => {});
     return { ok: true };
   });
   app.get<{ Params: { token: string } }>('/files/read/:token', async (req, reply) => {

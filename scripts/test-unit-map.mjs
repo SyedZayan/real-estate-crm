@@ -1,11 +1,11 @@
-/* Run with @electric-sql/pglite installed in a temporary NODE_PATH. No network or live CRM data. */
+/* Uses the server's PGlite dependency. No network or live CRM data. */
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-const { PGlite } = createRequire(import.meta.url)('@electric-sql/pglite');
+const { PGlite } = createRequire(new URL('../server/package.json', import.meta.url))('@electric-sql/pglite');
 async function main() {
   const db = new PGlite();
-  const migration = (name) => readFileSync('supabase/migrations/' + name + '.sql', 'utf8');
+  const migration = (name) => readFileSync('server/migrations/' + name + '.sql', 'utf8');
   await db.exec(`
  create role authenticated;create role anon;
  create schema auth;
@@ -359,8 +359,8 @@ async function main() {
   console.log('Passed matching, currency, locality ranking, booking and assignment isolation.');
   await db.exec('reset role');
   await db.exec(migration('014_client_sharing'));
-  const sampleSql=readFileSync('supabase/karachi_demo.sql','utf8')
-    .replace('zayanbricktx@gmail.com','a').replace('c807977c-fc9a-4841-bcbe-424f550c58a0',second);
+  const sampleSql=readFileSync('server/tests/fixtures/karachi_demo.sql','utf8')
+    .replace('__director_email__','a').replace('__representative_id__',second);
   await db.exec(sampleSql);
   await asUser(second);
   const demos=(await db.query("select unit_id from mapped_units where project like 'Karachi Demo · %'")).rows;

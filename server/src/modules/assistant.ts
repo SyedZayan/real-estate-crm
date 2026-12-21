@@ -1,11 +1,21 @@
+import { branchId } from '../shared/branch.js';
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import { requireAuth } from '../middleware/auth.js';
-import { scoped, execute } from './workspace.js';
+import { scoped, execute, checkAccess } from './workspace.js';
 import { z } from 'zod';
 const input = z
   .object({
-    action: z.enum(['search', 'message', 'listing', 'insights', 'briefing', 'ask']),
+    action: z.enum([
+      'search',
+      'message',
+      'listing',
+      'insights',
+      'briefing',
+      'ask',
+      'priorities',
+      'coaching',
+    ]),
     prompt: z.string().trim().max(700).default(''),
     language: z.enum(['English', 'Urdu', 'Roman Urdu']).default('English'),
     id: z.string().uuid().optional(),
@@ -55,7 +65,10 @@ export function registerAssistant(app: FastifyInstance, pool: Pool) {
     const parsed = input.safeParse(req.body);
     const user = req.user!;
     const query = (resource: string, body: unknown) =>
-      scoped(pool, user.id, (db) => execute(db, resource, body));
+      scoped(pool, user.id, (db, blocked) => {
+        checkAccess(blocked, 'assistant');
+        return execute(db, resource, body);
+      });
     if (!parsed.success) return fail('Check your request.');
     const { action, prompt, id, language, start, end } = parsed.data;
     const { data: profile } = await query('profiles', {
@@ -65,9 +78,43 @@ export function registerAssistant(app: FastifyInstance, pool: Pool) {
     });
     if (!profile || !['admin', 'sales_rep'].includes(profile.role))
       return fail('Active CRM account required.', 403);
+    if (action === 'priorities') {
+      const { rows } = await scoped(pool, user.id, (db, blocked) => {
+        checkAccess(blocked, 'assistant');
+        return db.query(`select * from (
+        select follow_up_date due,concat_ws(' ',first_name,last_name) person,'Follow up' task from follow_up_queue
+         where completed_at is null and follow_up_date <= now()+ interval '24 hours'
+        union all select starts,person,'Confirm visit' from visit_calendar
+         where status='Scheduled' and starts between now() and now()+interval '24 hours'
+        ) tasks order by (task='Confirm visit' and due<now()+interval '2 hours') desc,due limit 10`);
+      });
+      return {
+        text: rows.length
+          ? rows
+              .map(
+                (r, i) =>
+                  i +
+                  1 +
+                  '. ' +
+                  r.task +
+                  ' · ' +
+                  r.person +
+                  ' — ' +
+                  (Date.parse(r.due) < Date.now() ? 'overdue · ' : '') +
+                  new Date(r.due).toLocaleString('en-GB', {
+                    timeZone: 'UTC',
+                    dateStyle: 'medium',
+                    timeStyle: 'short',
+                  }) +
+                  ' UTC',
+              )
+              .join('\n\n')
+          : 'No outstanding follow-ups or visits in the next 24 hours.',
+      };
+    }
     const key = process.env.GROQ_API_KEY;
-    if (!key) return fail('Groq is not configured on this server.', 503);
-    if (!allowed(user.id, 8) || !allowed('workspace', 20))
+
+    if (!allowed(user.id, 8) || !allowed('workspace:' + branchId(), 20))
       return fail('Request limit reached. Try again in a minute.', 429);
     let context: unknown = null;
     let task = searchPrompt;
@@ -124,6 +171,20 @@ export function registerAssistant(app: FastifyInstance, pool: Pool) {
       context = data;
       task =
         'Write a listing headline and a concise property description. Use only supplied facts. Include exact price and currency. Do not invent amenities, legal status, fees or investment returns.';
+    } else if (action === 'coaching') {
+      const { rows } = await scoped(pool, user.id, (db, blocked) => {
+        checkAccess(blocked, 'assistant');
+        return db.query(
+          "select status,count(*)::int visits from visit_calendar where starts between now()-interval '30 days' and now() group by status",
+        );
+      });
+      if (!rows.length)
+        return {
+          text: 'No visits in the last 30 days. Schedule a visit to start tracking attendance.',
+        };
+      context = rows;
+      task =
+        'Review the last 30 days of visit status counts. Flag outstanding past scheduled visits for review. Report attendance among completed and no-show visits only if the denominator is positive. Recommend two specific actions to improve attendance. Do not speculate about causes.';
     } else if (action === 'ask' || action === 'briefing') {
       if (
         !start ||
@@ -144,6 +205,8 @@ export function registerAssistant(app: FastifyInstance, pool: Pool) {
           : 'Give a daily briefing with key counts and three suggested priorities.');
     }
     try {
+      if (!key) return fail('Groq is not configured on this server.', 503);
+      await app.countAI();
       const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
         cache: 'no-store',
@@ -254,8 +317,8 @@ export function registerAssistant(app: FastifyInstance, pool: Pool) {
       });
       if (error) return fail('Inventory unavailable.', 503);
       return ok({ filters: f, rows: data });
-    } catch {
-      return fail('Could not finish the request. Try a shorter prompt.', 502);
+    } catch (error) {
+      if(error instanceof Error && 'statusCode' in error)throw error;return fail('Could not finish the request. Try a shorter prompt.', 502);
     }
   });
 }

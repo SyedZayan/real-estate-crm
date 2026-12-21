@@ -14,7 +14,7 @@ export class PostgresAuthRepository implements AuthRepository {
 
   async findByEmail(email: string): Promise<StoredUserRecord | null> {
     const { rows } = await this.pool.query<Profile & { password_hash: string }>(
-      `SELECT p.id, p.email, p.full_name, p.role, p.avatar_url, p.phone,
+      `SELECT p.id, p.email, p.full_name, p.role, p.disabled_actions, p.avatar_url, p.phone,
               p.created_at::text, p.updated_at::text, c.password_hash
        FROM public.profiles p
        JOIN public.node_auth_credentials c ON c.user_id = p.id
@@ -30,7 +30,7 @@ export class PostgresAuthRepository implements AuthRepository {
 
   async findById(id: string): Promise<StoredUserRecord | null> {
     const { rows } = await this.pool.query<Profile & { password_hash: string }>(
-      `SELECT p.id, p.email, p.full_name, p.role, p.avatar_url, p.phone,
+      `SELECT p.id, p.email, p.full_name, p.role, p.disabled_actions, p.avatar_url, p.phone,
               p.created_at::text, p.updated_at::text,
               COALESCE(c.password_hash, '') AS password_hash
        FROM public.profiles p
@@ -48,7 +48,7 @@ export class PostgresAuthRepository implements AuthRepository {
   async create(input: CreateUserInput): Promise<StoredUserRecord> {
     return withTransaction(this.pool, async (client) => {
       const id = randomUUID();
-      await client.query("insert into auth.users(id,email,raw_user_meta_data) values($1,$2,$3)",[id,input.email.trim().toLowerCase(),{full_name:input.full_name.trim(),phone:input.phone}]);
+      await client.query("insert into auth.users(id,email,raw_user_meta_data,email_confirmed_at) values($1,$2,$3,now())",[id,input.email.trim().toLowerCase(),{full_name:input.full_name.trim(),phone:input.phone}]);
       const {rows}=await client.query<Profile>("select id,email,full_name,role,avatar_url,phone,created_at::text,updated_at::text from public.profiles where id=$1",[id]);
       await client.query(
         `INSERT INTO public.node_auth_credentials (user_id, password_hash)
@@ -85,7 +85,7 @@ export class PostgresAuthRepository implements AuthRepository {
       `UPDATE public.profiles
        SET ${fields.join(', ')}
        WHERE id = $${idx}
-       RETURNING id, email, full_name, role, avatar_url, phone,
+       RETURNING id, email, full_name, role, disabled_actions, avatar_url, phone,
                  created_at::text, updated_at::text`,
       values,
     );

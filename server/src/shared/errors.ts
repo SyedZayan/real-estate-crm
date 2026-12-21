@@ -67,7 +67,7 @@ export function errorHandler(error: FastifyError, req: FastifyRequest, reply: Fa
 
   const statusCode = error.statusCode && error.statusCode >= 400 ? error.statusCode : 500;
   if (statusCode >= 500) {
-    req.log.error(error);
+    req.log.error({failure:error.name,code:error.code,route:req.routeOptions.url},'Request failed');
   }
   return reply.status(statusCode).send({
     error: statusCode >= 500 ? 'Internal server error.' : error.message,
