@@ -1,33 +1,75 @@
 # NestCRM
 
-Next.js 16 frontend, Fastify 5 API and PostgreSQL. This branch uses a separate Node server. The hosted Supabase implementation is preserved on [version2.0](https://github.com/SyedZayan/real-estate-crm/tree/version2.0).
+NestCRM is a real estate CRM for companies that manage listings, buyers and installment sales across one or more offices. A director controls project access and listing assignments. Sales representatives manage their buyers, follow-ups and visits. Customers can review confirmed bookings and selected agreements through a separate portal.
 
-See the [database and backend guide](BACKEND.md) for the data model, permission boundaries and API.
+[User journey guide](NestCRM_User_Journey_Guide.docx) | [Case study](NestCRM_Case_Study_Content.docx) | [Backend guide](BACKEND.md) | [Deployment](docs/production.md)
 
-## Local setup
+## Run an existing workspace
 
-Use Node.js 22 or 24, npm and a dedicated PostgreSQL 15+ database. Run npm ci at the repository root and again in server. Keep both lockfiles.
+Start PostgreSQL, then run these commands from the repository root with Node.js 24. Install dependencies on the first checkout or after a lockfile change.
 
-1. Copy [server/.env.example](server/.env.example) to server/.env. Set DATABASE_URL to the direct connection string for an empty database. Use verified TLS for remote connections. Generate a fresh JWT_SECRET with at least 32 random bytes. Set GROQ_API_KEY only on the server if NestAI is enabled.
-2. Set NEXT_PUBLIC_API_URL in the root .env.local to http://localhost:4000/api/v1 for development. Set CORS_ORIGIN in server/.env to http://localhost:3000. Update both when changing hosts. The browser and the Next.js server must both be able to reach the API.
-3. From server, run npm run db:init **once**. The installer needs schema creation privileges, role creation or existing roles, and permission to grant membership in authenticated and anon. It creates local auth and storage schemas, installs the business migrations and skips the legacy demo grants. Use a dedicated database and trusted setup credentials. Do not run it against an existing Supabase workspace.
-4. For a new workspace only, set DIRECTOR_EMAIL, DIRECTOR_PASSWORD (14+ characters), PROJECT_NAME and PROJECT_LOCATION. Run npm run db:bootstrap in server. Remove the temporary settings afterwards. The command creates the first director with edit access to the first project. It refuses populated workspaces. For a data migration, skip bootstrap and plan the import before allowing sign-ins.
-5. Run npm run dev inside server and npm run dev at the root in separate terminals. Check http://localhost:4000/api/v1/health before signing in. Memory repositories are for isolated legacy tests only.
-6. Invite staff in Team Management. Send the one-time link to the intended email. After activation, review and grant project access. Self-registered users need a director to generate their link using the same email.
+```sh
+npm ci
+npm --prefix server ci
+npm run dev:all
+```
 
-## Validation
+On Windows, use `npm.cmd` if PowerShell blocks npm scripts. The launcher starts the frontend and API on available configured ports. It skips ports already in use. Check [application health](http://localhost:3000/api/health) and [API health](http://localhost:4000/api/v1/health) if a stale process is running.
 
-- From server, npm test runs the legacy memory suite. npm run test:postgres builds Fastify, initializes disposable PGlite and exercises the current API. AI responses are simulated in this test.
-- At the root, npm run build builds the frontend. Run npx eslint src server/src to check application code.
-- For the mobile integration check, make Chrome and playwright-core available. Build the frontend with NEXT_PUBLIC_API_URL=http://127.0.0.1:4117/api/v1. From server, run node tests/postgres.cjs with BROWSER_TEST=1 and CORS_ORIGIN=http://127.0.0.1:3198. Use a normal frontend build afterwards for deployment.
-- scripts/test-unit-map.mjs checks historical business SQL with PGlite on NODE_PATH. Older Supabase browser fixtures in scripts belong to the version2.0 flow.
+| Entry point | Intended user |
+| --- | --- |
+| [Register a company](http://localhost:3000/register) | First director of a new company |
+| [Team sign-in](http://localhost:3000/login) | Directors and representatives with an office link |
+| [Platform console](http://localhost:3000/platform) | Platform owner with separate credentials and an authenticator |
+| Customer invitation | A buyer invited from a lead record |
 
-## Deployment
+## Configure a fresh installation
 
-Build and start the API and frontend separately with npm run build and npm start. Provide persistent shared storage for server/uploads and back it up alongside PostgreSQL. Use a private network or verified HTTPS, restrict CORS, set NODE_ENV=production and configure request limits at the ingress. Keep the repository SQL directories available for fresh installations. No database changes happen on server start.
+Use a dedicated PostgreSQL cluster and an empty directory database. Install both dependency sets as shown above. Keep local configuration files outside version control.
 
-Before switching real traffic, rehearse the import on a separate database. Preserve IDs, assignments, reservations, installment balances and activity. Transfer media objects and metadata together. Existing Supabase passwords and sessions are not imported by the installer. Plan account re-enrollment and verify counts, receipts per currency, representative permissions and shared links. Keep the old deployment available until verification is complete.
+1. Copy [server/.env.example](server/.env.example) to `server/.env`. Set `DATA_MODE=postgres`, `DATABASE_URL`, `PORT=4000` and `CORS_ORIGIN=http://localhost:3000`. Set `DATABASE_SSL=false` only for a trusted local database without TLS.
+2. Generate a private `JWT_SECRET` with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`. Store it in the API environment and retain it securely across restarts.
+3. Create `.env.local` at the repository root with `NEXT_PUBLIC_API_URL=http://localhost:4000/api/v1`. Add a restricted public `NEXT_PUBLIC_MAPBOX_TOKEN` for [map features](PROPERTY_MAP.md). Optional NestAI requests use `GROQ_API_KEY` on the server.
+4. Run `npm --prefix server run db:init` once. The installer creates schemas, grants and policies. It requires permission to create or use the dedicated non-login roles and grant role membership. Never run initialization on an existing workspace.
+5. For local company registration, the database account needs permission to create office databases. Production uses a pool of prepared offices. Follow the [deployment guide](docs/production.md) for the separate provisioning account.
+6. Run `npm run dev:all` and register a company. Development verification messages appear in the newest file in `~/.nestcrm/outbox` when email delivery is unconfigured. Save the team sign-in link after registration.
 
-## License
+For platform administration, run `npm --prefix server run platform:init -- owner@example.com` once in a private terminal with the intended owner email. Save the generated password and enroll the authenticator key. Review [platform operations](docs/platform-console.md) before enabling registration approvals or billing.
 
-MIT License. Developed for modern real estate sales teams.
+## First sale
+
+1. In **Inventory & Units**, create a property, its building or phase, and a unit. Publish verified coordinates to include the unit on the map.
+2. In **Team Management**, generate a personal invitation. After activation, approve the representative, grant project access and assign individual units.
+3. Create a lead or import up to 100 rows in **Leads & Pipeline**. For a new lead, the director is the default when no rep qualifies. One eligible rep is selected directly. With two or more, **Auto-assign to sales team** rotates leads among eligible reps.
+4. Record a follow-up, arrange a site visit and reserve an available unit. Verify the buyer and currency before confirming.
+5. Review the booking in **Payments**, create the installment plan and record receipts. Share only approved agreements through the customer portal.
+
+See [lead operations](docs/lead-operations.md), [finance](docs/finance.md), [documents and reports](docs/documents-and-analytics.md) and [portal access](docs/permissions-and-portal.md).
+
+## Architecture
+
+| Component | Responsibility |
+| --- | --- |
+| [Next.js frontend](src/app) | Staff workspace, public listings, customer portal and owner console |
+| [Fastify API](server/src/app.ts) | Authentication, office routing, permissions, files and CRM operations under `/api/v1` |
+| [PostgreSQL installer](server/src/schema.ts) | Applies [core migrations](server/migrations) and [application SQL](server/sql) in order. Directory-only tables stay in the directory database. |
+| File storage | Keep `server/uploads` persistent and back it up with the databases. |
+
+Visible staff tabs check permissions and office changes every ten seconds. The owner and customer overviews refresh every minute. The API checks authorization on each operation. See [background updates](docs/platform-console.md#background-updates) for the limits of process-local change tracking.
+
+## Verify a change
+
+```sh
+npm run build
+node scripts/test-lead-csv.mjs
+node scripts/test-unit-map.mjs
+npm --prefix server run test:company
+npm --prefix server run test:postgres
+npm --prefix server run test:production
+```
+
+Leave `NEST_FLOW_DATABASE` unset for the in-memory company test. The PostgreSQL integration suite uses disposable PGlite databases. It covers office boundaries, reservations, ledger entries and access revocation. Live email, map provider behavior and production capacity require separate staging checks.
+
+## Release
+
+Run `npm run release:pack` to build the deployment archive and SHA-256 file. Follow [single-server deployment](docs/production.md) for HTTPS, database provisioning, service configuration and recovery. Test a backup restore before switching traffic. Starting the API does not upgrade an existing database.

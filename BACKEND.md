@@ -1,13 +1,13 @@
 # NestCRM database and backend guide
 
-This guide covers the repository through [migration 015](supabase/migrations/015_visits_payments.sql). Check the target database before assuming a migration is deployed. The numbered [SQL migrations](supabase/migrations) define the schema, grants, triggers and policies. Later migrations replace some earlier definitions.
+The [installer](server/src/schema.ts) combines the [core PostgreSQL migrations](server/migrations) with [Node API and platform SQL](server/sql). Each office has a dedicated database. The directory handles office routing, memberships, sessions and subscription access.
 
 ## Where a request goes
 
 1. [SessionGate](src/components/layout/SessionGate.tsx) restores the signed-in profile. [DashboardShell](src/components/layout/DashboardShell.tsx) controls staff navigation and access to the assistant. Public property links use a separate page.
 2. The [CRM service](src/lib/crm-service.ts) and [API client](src/lib/api/database.ts) send authenticated HTTPS requests to Fastify under /api/v1. Next.js renders the public share page and proxies /api/health.
 3. [Workspace operations](server/src/modules/workspace.ts) accept a fixed list of resources and functions. The API validates names, binds values, checks the active profile, sets a transaction-local user ID and assumes the authenticated role. The database enforces grants, row policies, constraints and transactional business functions. Public open_share runs as anon.
-4. [The installer](server/src/schema.ts) builds the local auth and storage schemas and reuses migrations 001 and 004–015. Run it only on a new PostgreSQL database. Supabase services and SDKs are not part of the running application.
+4. [The installer](server/src/schema.ts) builds the local auth and storage schemas and reuses migrations 001 and 004–015. Run it only on a new PostgreSQL database.
 
 ## Data model
 

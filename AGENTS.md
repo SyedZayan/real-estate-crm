@@ -13,7 +13,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 ## Project Context
 - **Name:** NestCRM
 - **Repository:** https://github.com/SyedZayan/real-estate-crm
-- **Stack:** Next.js 16 (App Router), React 19, TypeScript 5, Tailwind CSS v4, Base UI, Supabase.
+- **Stack:** Next.js 16 (App Router), React 19, TypeScript 5, Tailwind CSS v4, Base UI, Node.js, Fastify and PostgreSQL.
 
 ## Coding Conventions & Design System
 - **Colors:** Use the established Executive Palette defined in `src/app/globals.css`:
